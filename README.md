@@ -24,10 +24,10 @@
 প্রতিবার কোড পুশ করার সাথে সাথে **GitHub Actions** স্বয়ংক্রিয়ভাবে ইউনিট/রোবোলেকট্রিক টেস্ট চালিয়ে নতুন APK তৈরি করে **Releases** পেজে পাবলিশ করে।
 
 1. ডান পাশের **[Releases](https://github.com/bloggerparvaj30-del/Seo-studio/releases/latest)** সেকশনে যান।
-2. সর্বশেষ ভার্সনের নিচে **`SEO-Studio-Debug.apk`** ফাইলটিতে ট্যাপ করে ডাউনলোড করুন।
+2. সর্বশেষ ভার্সনের নিচে **`SEO-Studio-Release.apk`** (অথবা `SEO-Studio-Debug.apk`) ফাইলটিতে ট্যাপ করে সরাসরি ডাউনলোড করুন।
 3. ডাউনলোড শেষে আপনার Android (8.0+) ফোনে ইনস্টল করুন।
 
-> বিকল্প হিসেবে **[Actions](https://github.com/bloggerparvaj30-del/Seo-studio/actions)** ট্যাবের সর্বশেষ সবুজ রান থেকে **`SEO-Studio-Debug-APK`** আর্টিফ্যাক্টও ডাউনলোড করা যাবে।
+> বিকল্প হিসেবে **[Actions](https://github.com/bloggerparvaj30-del/Seo-studio/actions)** ট্যাবের সর্বশেষ সবুজ রান থেকে **`SEO-Studio-Release-APK`** বা **`SEO-Studio-Debug-APK`** আর্টিফ্যাক্ট (`.zip` আনজিপ করে `.apk`) ডাউনলোড করা যাবে।
 
 ---
 
