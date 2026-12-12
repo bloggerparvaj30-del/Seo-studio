@@ -44,13 +44,24 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Prepare debug keystore and optional secrets
+        id: prep
+        env:
+          BLOGGER_OAUTH_CLIENT_ID: ${{ secrets.BLOGGER_OAUTH_CLIENT_ID }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
-          if [ -n "${{ secrets.BLOGGER_OAUTH_CLIENT_ID }}" ]; then
-            printf 'BLOGGER_OAUTH_CLIENT_ID=%s\n' "${{ secrets.BLOGGER_OAUTH_CLIENT_ID }}" > .env
+          if [ -n "$BLOGGER_OAUTH_CLIENT_ID" ]; then
+            printf 'BLOGGER_OAUTH_CLIENT_ID=%s\n' "$BLOGGER_OAUTH_CLIENT_ID" > .env
+          fi
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Run unit and Robolectric tests
@@ -59,14 +70,15 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
 
-      - name: Build Signed Release APK & AAB (when release keystore secrets exist)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+      - name: Build Signed Release APK & AAB
+        if: steps.prep.outputs.has_release_keystore == 'true'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           ./gradlew :app:assembleRelease :app:bundleRelease
 
       - name: Upload Debug APK Artifact
@@ -77,8 +89,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Release Artifacts (when built)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
+      - name: Upload Release Artifacts
+        if: steps.prep.outputs.has_release_keystore == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: SEO-Studio-Release-Build
@@ -89,12 +101,13 @@ jobs:
           retention-days: 30
 
       - name: Create GitHub Release with APK
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true }}
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
-          name: SEO Studio ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build #{0}', github.run_number) }}
+          tag_name: "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}"
+          name: "${{ startsWith(github.ref, 'refs/tags/') && format('SEO Studio {0}', github.ref_name) || format('SEO Studio Build {0}', github.run_number) }}"
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/release/*.apk
