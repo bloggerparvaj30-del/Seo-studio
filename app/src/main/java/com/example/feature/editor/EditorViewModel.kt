@@ -37,6 +37,7 @@ data class EditorUiState(
     val showLivePreview: Boolean = false,
     val richBlocks: List<RichBlock> = listOf(RichBlock()),
     val focusedBlockId: String = "",
+    val pendingFocusBlockId: String? = null,
     val htmlSource: String = "",
     val htmlValidation: HtmlValidationResult = HtmlValidationResult(true, emptyList(), emptyList()),
     val hasPreservedRawHtmlWarning: Boolean = false,
@@ -183,9 +184,51 @@ class EditorViewModel @Inject constructor(
         _uiState.update { it.copy(focusedBlockId = blockId) }
     }
 
+    fun clearPendingFocus() {
+        _uiState.update { it.copy(pendingFocusBlockId = null) }
+    }
+
     fun updateBlockText(blockId: String, newText: String) {
         pushUndoSnapshot()
-        val updatedBlocks = _uiState.value.richBlocks.map { block ->
+        val currentBlocks = _uiState.value.richBlocks
+        val targetIndex = currentBlocks.indexOfFirst { it.id == blockId }
+        if (targetIndex < 0) return
+        val targetBlock = currentBlocks[targetIndex]
+
+        if (newText.contains('\n')) {
+            val headText = newText.substringBefore('\n')
+            val tailText = newText.substringAfter('\n')
+            when (targetBlock.type) {
+                BlockType.H1, BlockType.H2, BlockType.H3, BlockType.BLOCKQUOTE -> {
+                    val mutable = currentBlocks.toMutableList()
+                    mutable[targetIndex] = targetBlock.copy(text = headText, preservedInnerHtml = "")
+                    val nextParagraph = RichBlock(type = BlockType.PARAGRAPH, text = tailText)
+                    mutable.add(targetIndex + 1, nextParagraph)
+                    applyRichBlocks(mutable, newFocusId = nextParagraph.id, pendingAutoFocusId = nextParagraph.id)
+                    return
+                }
+                BlockType.UNORDERED_LIST_ITEM, BlockType.ORDERED_LIST_ITEM -> {
+                    val mutable = currentBlocks.toMutableList()
+                    if (headText.isBlank() && tailText.isBlank()) {
+                        mutable[targetIndex] = targetBlock.copy(
+                            type = BlockType.PARAGRAPH,
+                            text = "",
+                            preservedInnerHtml = ""
+                        )
+                        applyRichBlocks(mutable, newFocusId = targetBlock.id, pendingAutoFocusId = targetBlock.id)
+                    } else {
+                        mutable[targetIndex] = targetBlock.copy(text = headText, preservedInnerHtml = "")
+                        val nextItem = RichBlock(type = targetBlock.type, text = tailText)
+                        mutable.add(targetIndex + 1, nextItem)
+                        applyRichBlocks(mutable, newFocusId = nextItem.id, pendingAutoFocusId = nextItem.id)
+                    }
+                    return
+                }
+                else -> Unit
+            }
+        }
+
+        val updatedBlocks = currentBlocks.map { block ->
             if (block.id == blockId) {
                 block.copy(text = newText, preservedInnerHtml = "")
             } else block
@@ -253,7 +296,7 @@ class EditorViewModel @Inject constructor(
         )
         val insertAt = if (idx >= 0) idx + 1 else blocks.size
         blocks.add(insertAt, newBlock)
-        applyRichBlocks(blocks, newFocusId = newBlock.id)
+        applyRichBlocks(blocks, newFocusId = newBlock.id, pendingAutoFocusId = newBlock.id)
     }
 
     fun removeBlock(blockId: String) {
@@ -409,7 +452,11 @@ class EditorViewModel @Inject constructor(
         scheduleAutoSave()
     }
 
-    private fun applyRichBlocks(blocks: List<RichBlock>, newFocusId: String? = null) {
+    private fun applyRichBlocks(
+        blocks: List<RichBlock>,
+        newFocusId: String? = null,
+        pendingAutoFocusId: String? = null
+    ) {
         val html = RichTextHtmlConverter.blocksToHtml(blocks)
         val updatedArticle = _uiState.value.article.copy(
             htmlContent = html,
@@ -420,6 +467,7 @@ class EditorViewModel @Inject constructor(
             it.copy(
                 richBlocks = blocks,
                 focusedBlockId = newFocusId ?: it.focusedBlockId,
+                pendingFocusBlockId = pendingAutoFocusId ?: it.pendingFocusBlockId,
                 htmlSource = html,
                 htmlValidation = RichTextHtmlConverter.validateHtml(html),
                 article = updatedArticle.copy(

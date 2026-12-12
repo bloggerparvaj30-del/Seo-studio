@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +66,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -273,6 +276,7 @@ fun EditorScreen(
                     state = state,
                     onTitleChange = viewModel::updateTitle,
                     onFocusBlock = viewModel::setFocusedBlock,
+                    onConsumedAutoFocus = viewModel::clearPendingFocus,
                     onBlockTextChange = viewModel::updateBlockText,
                     onRemoveBlock = viewModel::removeBlock,
                     onChangeBlockType = viewModel::changeFocusedBlockType,
@@ -417,6 +421,7 @@ private fun RichTextEditorPane(
     state: EditorUiState,
     onTitleChange: (String) -> Unit,
     onFocusBlock: (String) -> Unit,
+    onConsumedAutoFocus: () -> Unit,
     onBlockTextChange: (String, String) -> Unit,
     onRemoveBlock: (String) -> Unit,
     onChangeBlockType: (BlockType) -> Unit,
@@ -542,8 +547,10 @@ private fun RichTextEditorPane(
                 RichBlockEditorRow(
                     block = block,
                     isFocused = block.id == state.focusedBlockId,
+                    shouldAutoFocus = block.id == state.pendingFocusBlockId,
                     canRemove = state.richBlocks.size > 1,
                     onFocus = { onFocusBlock(block.id) },
+                    onConsumedAutoFocus = onConsumedAutoFocus,
                     onTextChange = { onBlockTextChange(block.id, it) },
                     onRemove = { onRemoveBlock(block.id) }
                 )
@@ -568,11 +575,20 @@ private fun RichTextEditorPane(
 private fun RichBlockEditorRow(
     block: RichBlock,
     isFocused: Boolean,
+    shouldAutoFocus: Boolean,
     canRemove: Boolean,
     onFocus: () -> Unit,
+    onConsumedAutoFocus: () -> Unit,
     onTextChange: (String) -> Unit,
     onRemove: () -> Unit
 ) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(shouldAutoFocus) {
+        if (shouldAutoFocus) {
+            runCatching { focusRequester.requestFocus() }
+            onConsumedAutoFocus()
+        }
+    }
     val textStyle = when (block.type) {
         BlockType.H1 -> MaterialTheme.typography.headlineMedium
         BlockType.H2 -> MaterialTheme.typography.headlineSmall
@@ -651,6 +667,7 @@ private fun RichBlockEditorRow(
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(focusRequester)
                                 .onFocusChanged { if (it.isFocused) onFocus() }
                                 .testTag(if (isFocused) "editor_focused_block_input" else "editor_block_input_${block.id}")
                         )
