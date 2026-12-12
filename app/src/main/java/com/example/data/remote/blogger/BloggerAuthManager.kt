@@ -36,10 +36,17 @@ class BloggerAuthManager @Inject constructor(
         const val REDIRECT_URI = "com.aistudio.seostudio.kxzqvm:/oauth2redirect"
     }
 
+    private val pkcePrefs by lazy {
+        context.getSharedPreferences("blogger_pkce_state", Context.MODE_PRIVATE)
+    }
+
     private var pendingPkce: PendingPkceSession? = null
 
     private val _incomingOAuthCode = MutableStateFlow<Pair<String, String>?>(null)
     val incomingOAuthCode: StateFlow<Pair<String, String>?> = _incomingOAuthCode.asStateFlow()
+
+    private val _incomingOAuthError = MutableStateFlow<String?>(null)
+    val incomingOAuthError: StateFlow<String?> = _incomingOAuthError.asStateFlow()
 
     fun buildAuthorizationRequest(): AuthorizationRequest {
         return AuthorizationRequest.builder()
@@ -66,7 +73,13 @@ class BloggerAuthManager @Inject constructor(
         val verifier = generateCodeVerifier()
         val challenge = generateCodeChallenge(verifier)
         val state = generateCodeVerifier().take(24)
-        pendingPkce = PendingPkceSession(verifier, state, trimmed)
+        val session = PendingPkceSession(verifier, state, trimmed)
+        pendingPkce = session
+        pkcePrefs.edit()
+            .putString("verifier", verifier)
+            .putString("state", state)
+            .putString("clientId", trimmed)
+            .apply()
 
         val authUri = Uri.parse("https://accounts.google.com/o/oauth2/v2/auth").buildUpon()
             .appendQueryParameter("client_id", trimmed)
@@ -82,19 +95,37 @@ class BloggerAuthManager @Inject constructor(
 
         return runCatching {
             val customTabs = CustomTabsIntent.Builder().build()
-            customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (activityContext !is android.app.Activity) {
+                customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             customTabs.launchUrl(activityContext, authUri)
+        }.recoverCatching {
+            val viewIntent = Intent(Intent.ACTION_VIEW, authUri).apply {
+                if (activityContext !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            activityContext.startActivity(viewIntent)
         }
     }
 
     fun handleRedirectIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "com.aistudio.seostudio.kxzqvm" && data.host == "oauth2redirect") {
-            val code = data.getQueryParameter("code")
-            val state = data.getQueryParameter("state").orEmpty()
-            if (!code.isNullOrBlank()) {
-                _incomingOAuthCode.value = code to state
-            }
+        if (data.scheme != "com.aistudio.seostudio.kxzqvm") return
+        val isOAuthRedirect = data.host == "oauth2redirect" || data.path == "/oauth2redirect"
+        if (!isOAuthRedirect) return
+
+        val oauthError = data.getQueryParameter("error")
+        if (!oauthError.isNullOrBlank()) {
+            val desc = data.getQueryParameter("error_description").orEmpty()
+            _incomingOAuthError.value = if (desc.isNotBlank()) "$oauthError: $desc" else oauthError
+            return
+        }
+
+        val code = data.getQueryParameter("code")
+        val state = data.getQueryParameter("state").orEmpty()
+        if (!code.isNullOrBlank()) {
+            _incomingOAuthCode.value = code to state
         }
     }
 
@@ -102,9 +133,24 @@ class BloggerAuthManager @Inject constructor(
         _incomingOAuthCode.value = null
     }
 
+    fun clearIncomingOAuthError() {
+        _incomingOAuthError.value = null
+    }
+
+    private fun restorePendingPkce(): PendingPkceSession? {
+        pendingPkce?.let { return it }
+        val verifier = pkcePrefs.getString("verifier", null)
+        val state = pkcePrefs.getString("state", null)
+        val clientId = pkcePrefs.getString("clientId", null)
+        if (!verifier.isNullOrBlank() && !state.isNullOrBlank() && !clientId.isNullOrBlank()) {
+            return PendingPkceSession(verifier, state, clientId).also { pendingPkce = it }
+        }
+        return null
+    }
+
     suspend fun exchangePendingCode(code: String, state: String): Result<BloggerOAuthToken> {
-        val session = pendingPkce
-            ?: return Result.failure(IllegalStateException("No pending OAuth PKCE session found."))
+        val session = restorePendingPkce()
+            ?: return Result.failure(IllegalStateException("No pending OAuth PKCE session found. Please tap Authorize again."))
         if (session.state != state && state.isNotEmpty()) {
             return Result.failure(SecurityException("OAuth state verification failed."))
         }
@@ -116,10 +162,13 @@ class BloggerAuthManager @Inject constructor(
                 codeVerifier = session.codeVerifier
             )
             if (!response.isSuccessful || response.body() == null) {
-                throw IllegalStateException("Token exchange failed (HTTP ${response.code()})")
+                val errDetail = response.errorBody()?.string()?.take(240).orEmpty()
+                val suffix = if (errDetail.isNotBlank()) " — $errDetail" else ""
+                throw IllegalStateException("Token exchange failed (HTTP ${response.code()}$suffix)")
             }
             val body = response.body()!!
             pendingPkce = null
+            pkcePrefs.edit().clear().apply()
             BloggerOAuthToken(
                 accessToken = body.accessToken,
                 refreshToken = body.refreshToken,

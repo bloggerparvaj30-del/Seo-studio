@@ -131,7 +131,9 @@ class AccountRepository @Inject constructor(
 
             val blogsResp = bloggerApiService.getUserBlogs(bearer)
             if (!blogsResp.isSuccessful) {
-                throw IllegalStateException("Failed to fetch Blogger blogs (HTTP ${blogsResp.code()})")
+                val detail = blogsResp.errorBody()?.string()?.take(220).orEmpty()
+                val suffix = if (detail.isNotBlank()) " — $detail" else ""
+                throw IllegalStateException("Failed to fetch Blogger blogs (HTTP ${blogsResp.code()}$suffix)")
             }
 
             val accountId = "blogger_${email.lowercase().replace(Regex("[^a-z0-9]"), "_")}"

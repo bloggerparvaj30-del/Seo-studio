@@ -54,6 +54,14 @@ class AccountsViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            bloggerAuthManager.incomingOAuthError.collect { err ->
+                if (!err.isNullOrBlank()) {
+                    bloggerAuthManager.clearIncomingOAuthError()
+                    msgFlow.value = "Google OAuth error: $err"
+                }
+            }
+        }
     }
 
     val uiState: StateFlow<AccountsUiState> = combine(
