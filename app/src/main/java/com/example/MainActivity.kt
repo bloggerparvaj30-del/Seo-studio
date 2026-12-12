@@ -22,6 +22,7 @@ import com.example.feature.auth.signOutFromFirebase
 import com.example.feature.navigation.SeoStudioAppShell
 import com.example.ui.theme.SeoStudioTheme
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import dagger.hilt.android.AndroidEntryPoint
@@ -48,38 +49,52 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             val credentialManager = remember(this) { CredentialManager.create(this) }
 
-            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-            DisposableEffect(Unit) {
-                val listener = FirebaseAuth.AuthStateListener { auth ->
-                    currentUser = auth.currentUser
-                }
-                Firebase.auth.addAuthStateListener(listener)
-                onDispose { Firebase.auth.removeAuthStateListener(listener) }
-            }
+            val isFirebaseInitialized = remember { FirebaseApp.getApps(this).isNotEmpty() }
 
-            SeoStudioTheme(themeMode = prefs.themeMode) {
-                val user = currentUser
-                if (user == null) {
-                    AuthScreen(
-                        isBengaliUi = isBengali,
-                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-                    )
-                } else {
-                    val uid = user.uid
-                    key(uid) {
-                        SeoStudioAppShell(
-                            isBengaliUi = isBengali,
-                            currentUserId = uid,
-                            userEmail = user.email.orEmpty(),
-                            userDisplayName = user.displayName.orEmpty(),
-                            onSignOut = {
-                                signOutFromFirebase(
-                                    credentialManager = credentialManager,
-                                    scope = scope
-                                )
-                            }
-                        )
+            if (isFirebaseInitialized) {
+                var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+                DisposableEffect(Unit) {
+                    val listener = FirebaseAuth.AuthStateListener { auth ->
+                        currentUser = auth.currentUser
                     }
+                    Firebase.auth.addAuthStateListener(listener)
+                    onDispose { Firebase.auth.removeAuthStateListener(listener) }
+                }
+
+                SeoStudioTheme(themeMode = prefs.themeMode) {
+                    val user = currentUser
+                    if (user == null) {
+                        AuthScreen(
+                            isBengaliUi = isBengali,
+                            onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                        )
+                    } else {
+                        val uid = user.uid
+                        key(uid) {
+                            SeoStudioAppShell(
+                                isBengaliUi = isBengali,
+                                currentUserId = uid,
+                                userEmail = user.email.orEmpty(),
+                                userDisplayName = user.displayName.orEmpty(),
+                                onSignOut = {
+                                    signOutFromFirebase(
+                                        credentialManager = credentialManager,
+                                        scope = scope
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                SeoStudioTheme(themeMode = prefs.themeMode) {
+                    SeoStudioAppShell(
+                        isBengaliUi = isBengali,
+                        currentUserId = "",
+                        userEmail = "",
+                        userDisplayName = "",
+                        onSignOut = {}
+                    )
                 }
             }
         }

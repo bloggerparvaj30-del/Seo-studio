@@ -24,8 +24,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,6 +44,7 @@ import com.example.domain.model.EditorMode
 import com.example.domain.model.PublishTargetStatus
 import com.example.ui.theme.ThemeMode
 import com.example.core.design.components.SeoCard
+import com.google.firebase.FirebaseApp
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -95,6 +98,8 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = state.prefs
+    val context = LocalContext.current
+    val hasFirebase = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
 
     LazyColumn(
         modifier = Modifier
@@ -122,24 +127,30 @@ fun SettingsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = userDisplayName.ifBlank { "Google Account" },
+                                text = if (hasFirebase) userDisplayName.ifBlank { "Google Account" } else "Local Offline Workspace",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = userEmail.ifBlank { "Authenticated Cloud Firestore Sync" },
+                                text = if (hasFirebase) {
+                                    userEmail.ifBlank { "Authenticated Cloud Firestore Sync" }
+                                } else {
+                                    "Offline Room storage active (add GOOGLE_SERVICES_JSON secret to enable Cloud Sync)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    OutlinedButton(
-                        onClick = onSignOut,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("firebase_sign_out_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
-                        Text("  Sign Out")
+                    if (hasFirebase) {
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("firebase_sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
+                            Text("  Sign Out")
+                        }
                     }
                 }
             }

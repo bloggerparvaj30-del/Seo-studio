@@ -55,6 +55,7 @@ import com.example.data.repository.BackupRepository
 import com.example.domain.model.Article
 import com.example.domain.model.BackupBundle
 import com.example.domain.model.BackupImportPreview
+import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -149,23 +150,10 @@ fun BackupRestoreScreen(
     viewModel: BackupRestoreViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val cloudSyncViewModel: CloudSyncViewModel = viewModel(
-        key = currentUserId,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                CloudSyncViewModel(
-                    syncRepository = FirestoreSyncRepository(db),
-                    articleRepository = viewModel.articleRepository,
-                    currentUserId = currentUserId
-                )
-            }
-        }
-    )
-    val cloudState by cloudSyncViewModel.cloudArticlesState.collectAsStateWithLifecycle()
-    val cloudSyncMsg by cloudSyncViewModel.syncMessage.collectAsStateWithLifecycle()
-    val isSyncingCloud by cloudSyncViewModel.isSyncing.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() && currentUserId.isNotBlank()
+    }
     var articleForHtmlExport by remember { mutableStateOf<Article?>(null) }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -225,70 +213,96 @@ fun BackupRestoreScreen(
                             Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text("Cloud Firestore Sync", style = MaterialTheme.typography.titleMedium)
                         }
-                        when (val cs = cloudState) {
-                            is CloudArticlesUiState.Loading -> {
-                                CircularProgressIndicator(modifier = Modifier.padding(vertical = 4.dp))
-                            }
-                            is CloudArticlesUiState.Error -> {
-                                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
-                                    Text(
-                                        text = cs.message,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.fillMaxWidth().padding(10.dp)
-                                    )
-                                }
-                            }
-                            is CloudArticlesUiState.Success -> {
-                                Text(
-                                    text = "${cs.articles.size} article(s) backed up in Cloud Firestore.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Button(
-                                    onClick = { cloudSyncViewModel.syncLocalArticlesToCloud(state.articles) },
-                                    enabled = !isSyncingCloud,
-                                    modifier = Modifier.fillMaxWidth().testTag("cloud_sync_upload_button")
-                                ) {
-                                    Icon(Icons.Rounded.CloudUpload, contentDescription = null)
-                                    Text("  Sync ${state.articles.size} Local Article(s) to Cloud")
-                                }
-                                if (cs.articles.isNotEmpty()) {
-                                    OutlinedButton(
-                                        onClick = { cloudSyncViewModel.restoreCloudArticlesToLocal(cs.articles) },
-                                        enabled = !isSyncingCloud,
-                                        modifier = Modifier.fillMaxWidth().testTag("cloud_sync_restore_button")
-                                    ) {
-                                        Text("Restore ${cs.articles.size} Cloud Article(s) to Device")
+                        if (!isFirebaseReady) {
+                            Text(
+                                text = "Cloud sync is unavailable in this build because Firebase config (google-services.json) was not bundled. Use Local JSON Backup or HTML Export below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            val cloudSyncViewModel: CloudSyncViewModel = viewModel(
+                                key = currentUserId,
+                                factory = viewModelFactory {
+                                    initializer {
+                                        val app = checkNotNull(this[APPLICATION_KEY])
+                                        val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                                        CloudSyncViewModel(
+                                            syncRepository = FirestoreSyncRepository(db),
+                                            articleRepository = viewModel.articleRepository,
+                                            currentUserId = currentUserId
+                                        )
                                     }
-                                    cs.articles.take(5).forEach { cloudArt ->
-                                        androidx.compose.foundation.layout.Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                }
+                            )
+                            val cloudState by cloudSyncViewModel.cloudArticlesState.collectAsStateWithLifecycle()
+                            val cloudSyncMsg by cloudSyncViewModel.syncMessage.collectAsStateWithLifecycle()
+                            val isSyncingCloud by cloudSyncViewModel.isSyncing.collectAsStateWithLifecycle()
+
+                            when (val cs = cloudState) {
+                                is CloudArticlesUiState.Loading -> {
+                                    CircularProgressIndicator(modifier = Modifier.padding(vertical = 4.dp))
+                                }
+                                is CloudArticlesUiState.Error -> {
+                                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
+                                        Text(
+                                            text = cs.message,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.fillMaxWidth().padding(10.dp)
+                                        )
+                                    }
+                                }
+                                is CloudArticlesUiState.Success -> {
+                                    Text(
+                                        text = "${cs.articles.size} article(s) backed up in Cloud Firestore.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = { cloudSyncViewModel.syncLocalArticlesToCloud(state.articles) },
+                                        enabled = !isSyncingCloud,
+                                        modifier = Modifier.fillMaxWidth().testTag("cloud_sync_upload_button")
+                                    ) {
+                                        Icon(Icons.Rounded.CloudUpload, contentDescription = null)
+                                        Text("  Sync ${state.articles.size} Local Article(s) to Cloud")
+                                    }
+                                    if (cs.articles.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = { cloudSyncViewModel.restoreCloudArticlesToLocal(cs.articles) },
+                                            enabled = !isSyncingCloud,
+                                            modifier = Modifier.fillMaxWidth().testTag("cloud_sync_restore_button")
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = cloudArt.title.ifBlank { "Untitled Cloud Draft" },
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
-                                                Text(
-                                                    text = "SEO Score: ${cloudArt.lastSeoScore}/100 • ${cloudArt.wordCount} words",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            IconButton(onClick = { cloudSyncViewModel.deleteFromCloud(cloudArt.id) }) {
-                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove from Cloud")
+                                            Text("Restore ${cs.articles.size} Cloud Article(s) to Device")
+                                        }
+                                        cs.articles.take(5).forEach { cloudArt ->
+                                            androidx.compose.foundation.layout.Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = cloudArt.title.ifBlank { "Untitled Cloud Draft" },
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                    Text(
+                                                        text = "SEO Score: ${cloudArt.lastSeoScore}/100 • ${cloudArt.wordCount} words",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                IconButton(onClick = { cloudSyncViewModel.deleteFromCloud(cloudArt.id) }) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove from Cloud")
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                        cloudSyncMsg?.let { msg ->
-                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
-                                Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                            cloudSyncMsg?.let { msg ->
+                                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+                                    Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(10.dp))
+                                }
                             }
                         }
                     }
