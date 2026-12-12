@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCloudArticle(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() <= 300 &&
+             data.seoTitle is string && data.seoTitle.size() <= 300 &&
+             data.metaDescription is string && data.metaDescription.size() <= 600 &&
+             data.focusKeyword is string && data.focusKeyword.size() <= 150 &&
+             data.slug is string && data.slug.size() <= 250 &&
+             data.canonicalUrl is string && data.canonicalUrl.size() <= 500 &&
+             data.htmlContent is string && data.htmlContent.size() <= 500000 &&
+             data.status in ['DRAFT', 'READY', 'PUBLISHED', 'PARTIAL_FAILED'] &&
+             data.language in ['BENGALI', 'ENGLISH', 'MIXED'] &&
+             data.lastSeoScore is int && data.lastSeoScore >= 0 && data.lastSeoScore <= 100 &&
+             data.wordCount is int && data.wordCount >= 0 && data.wordCount <= 200000 &&
+             data.secondaryKeywords is list && data.secondaryKeywords.size() <= 20 &&
+             (data.secondaryKeywords.size() == 0 || data.secondaryKeywords[0] is string);
+    }
+
+    match /users/{userId}/articles/{articleId} {
+      allow get: if isOwner(userId) && isValidId(articleId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(articleId) &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'seoTitle', 'metaDescription', 'focusKeyword',
+                         'slug', 'canonicalUrl', 'htmlContent', 'status', 'language',
+                         'lastSeoScore', 'wordCount', 'secondaryKeywords', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'seoTitle', 'metaDescription', 'focusKeyword',
+                         'slug', 'canonicalUrl', 'htmlContent', 'status', 'language',
+                         'lastSeoScore', 'wordCount', 'secondaryKeywords', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCloudArticle(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(articleId) &&
+                       isValidCloudArticle(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'seoTitle', 'metaDescription', 'focusKeyword',
+                         'slug', 'canonicalUrl', 'htmlContent', 'status', 'language',
+                         'lastSeoScore', 'wordCount', 'secondaryKeywords', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(articleId);
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "CloudArticle": {
+      "title": "CloudArticle",
+      "description": "User-owned SEO Studio article snapshot synchronized to Cloud Firestore for multi-device backup and continuity.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the article owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Article headline (max 300 chars)."
+        },
+        "seoTitle": {
+          "type": "string",
+          "description": "SEO title tag override (max 300 chars)."
+        },
+        "metaDescription": {
+          "type": "string",
+          "description": "Meta description snippet (max 600 chars)."
+        },
+        "focusKeyword": {
+          "type": "string",
+          "description": "Primary target keyword in English or Bengali (max 150 chars)."
+        },
+        "slug": {
+          "type": "string",
+          "description": "URL slug (max 250 chars)."
+        },
+        "canonicalUrl": {
+          "type": "string",
+          "description": "Canonical URL (max 500 chars)."
+        },
+        "htmlContent": {
+          "type": "string",
+          "description": "Sanitized article HTML content (max 500000 chars)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "READY", "PUBLISHED", "PARTIAL_FAILED"],
+          "description": "Article workflow status."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["BENGALI", "ENGLISH", "MIXED"],
+          "description": "Detected content language."
+        },
+        "lastSeoScore": {
+          "type": "integer",
+          "description": "Rule-based SEO score from 0 to 100."
+        },
+        "wordCount": {
+          "type": "integer",
+          "description": "Total article word count."
+        },
+        "secondaryKeywords": {
+          "type": "array",
+          "description": "Up to 20 secondary keywords."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "seoTitle",
+        "metaDescription",
+        "focusKeyword",
+        "slug",
+        "canonicalUrl",
+        "htmlContent",
+        "status",
+        "language",
+        "lastSeoScore",
+        "wordCount",
+        "secondaryKeywords",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/CloudArticle" },
+      "description": "Per-user cloud backup of SEO Studio articles, metadata, and rule-based SEO scores."
+    }
+  }
+}

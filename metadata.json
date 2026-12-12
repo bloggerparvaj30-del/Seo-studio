@@ -1,0 +1,6 @@
+{
+  "name": "SEO Studio",
+  "description": "Offline-first native Android SEO analyzer, rich text & HTML article editor, and unified Blogger & WordPress publishing suite for Bengali and English content.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
