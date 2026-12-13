@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,14 +89,7 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.large)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    )
+                    .background(MaterialTheme.colorScheme.primaryContainer)
                     .padding(18.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -109,13 +102,13 @@ fun DashboardScreen(
                             Text(
                                 text = if (bn) "এসইও স্টুডিও" else "SEO Studio",
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = if (bn) "অফলাইন এসইও ও প্রকাশনা কেন্দ্র" else "Offline-First Content & Publishing Workspace",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
                             )
                         }
                         ConnectivityPill(isOnline = state.isOnline)
@@ -150,45 +143,84 @@ fun DashboardScreen(
 
         // Database Stats Grid (2x2)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MetricCard(
-                        title = if (bn) "মোট আর্টিকেল" else "Total Articles",
-                        value = "${state.totalArticles}",
-                        icon = Icons.AutoMirrored.Rounded.Article,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricCard(
-                        title = if (bn) "খসড়া" else "Drafts",
-                        value = "${state.draftArticles}",
-                        icon = Icons.Rounded.EditNote,
-                        tint = semantic.warning,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    MetricCard(
-                        title = if (bn) "প্রকাশিত" else "Published",
-                        value = "${state.publishedArticles}",
-                        icon = Icons.Rounded.Publish,
-                        tint = semantic.info,
-                        modifier = Modifier.weight(1f)
-                    )
-                    MetricCard(
-                        title = if (bn) "গড় এসইও স্কোর" else "Avg SEO Score",
-                        value = "${state.averageSeoScore}/100",
-                        icon = Icons.Rounded.Analytics,
-                        tint = semantic.pass,
-                        subtitle = if (state.totalArticles == 0) "No data" else "Local engine",
-                        modifier = Modifier.weight(1f)
-                    )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth >= 600.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MetricCard(
+                            title = if (bn) "মোট আর্টিকেল" else "Total Articles",
+                            value = "${state.totalArticles}",
+                            icon = Icons.AutoMirrored.Rounded.Article,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricCard(
+                            title = if (bn) "খসড়া" else "Drafts",
+                            value = "${state.draftArticles}",
+                            icon = Icons.Rounded.EditNote,
+                            tint = semantic.warning,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricCard(
+                            title = if (bn) "প্রকাশিত" else "Published",
+                            value = "${state.publishedArticles}",
+                            icon = Icons.Rounded.Publish,
+                            tint = semantic.info,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricCard(
+                            title = if (bn) "গড় এসইও স্কোর" else "Avg SEO Score",
+                            value = "${state.averageSeoScore}/100",
+                            icon = Icons.Rounded.Analytics,
+                            tint = semantic.pass,
+                            subtitle = if (state.totalArticles == 0) "No data" else "Local engine",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            MetricCard(
+                                title = if (bn) "মোট আর্টিকেল" else "Total Articles",
+                                value = "${state.totalArticles}",
+                                icon = Icons.AutoMirrored.Rounded.Article,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MetricCard(
+                                title = if (bn) "খসড়া" else "Drafts",
+                                value = "${state.draftArticles}",
+                                icon = Icons.Rounded.EditNote,
+                                tint = semantic.warning,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            MetricCard(
+                                title = if (bn) "প্রকাশিত" else "Published",
+                                value = "${state.publishedArticles}",
+                                icon = Icons.Rounded.Publish,
+                                tint = semantic.info,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MetricCard(
+                                title = if (bn) "গড় এসইও স্কোর" else "Avg SEO Score",
+                                value = "${state.averageSeoScore}/100",
+                                icon = Icons.Rounded.Analytics,
+                                tint = semantic.pass,
+                                subtitle = if (state.totalArticles == 0) "No data" else "Local engine",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }
