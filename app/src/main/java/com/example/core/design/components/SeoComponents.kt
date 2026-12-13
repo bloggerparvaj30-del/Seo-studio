@@ -367,6 +367,69 @@ fun EmptyStateCard(
 }
 
 @Composable
+fun LoadingSkeleton(
+    modifier: Modifier = Modifier,
+    height: Dp = 88.dp
+) {
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+    )
+}
+
+@Composable
+fun ErrorStateCard(
+    title: String,
+    message: String,
+    retryLabel: String = "Retry",
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SeoCard(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Error,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(28.dp)
+            )
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onRetry) { Text(retryLabel) }
+        }
+    }
+}
+
+@Composable
+fun PremiumActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(48.dp),
+        shape = MaterialTheme.shapes.medium
+    ) {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
 fun ConfirmationDialog(
     title: String,
     message: String,

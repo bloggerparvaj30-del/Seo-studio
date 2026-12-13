@@ -106,7 +106,10 @@ fun SeoStudioAppShell(
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (isTopLevel && !useRail) {
-                    NavigationBar {
+                    NavigationBar(
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface,
+                        tonalElevation = 3.dp
+                    ) {
                         PRIMARY_NAV_ITEMS.forEach { item ->
                             val selected = when (item.route) {
                                 is AppRoute.Home -> currentDestination?.hasRoute<AppRoute.Home>() == true
@@ -139,7 +142,9 @@ fun SeoStudioAppShell(
                     .padding(innerPadding)
             ) {
                 if (isTopLevel && useRail) {
-                    NavigationRail {
+                    NavigationRail(
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surface
+                    ) {
                         PRIMARY_NAV_ITEMS.forEach { item ->
                             val selected = when (item.route) {
                                 is AppRoute.Home -> currentDestination?.hasRoute<AppRoute.Home>() == true

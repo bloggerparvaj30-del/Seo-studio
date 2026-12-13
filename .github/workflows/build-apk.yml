@@ -96,8 +96,11 @@ jobs:
             echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run unit and Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest
+      - name: Compile, run unit and Robolectric tests
+        run: ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest
+
+      - name: Run Android Lint
+        run: ./gradlew :app:lintDebug
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug
