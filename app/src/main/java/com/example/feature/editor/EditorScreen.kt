@@ -3,6 +3,12 @@ package com.example.feature.editor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
@@ -64,6 +72,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,13 +86,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -113,43 +126,64 @@ fun EditorScreen(
     var showFindReplaceDialog by remember { mutableStateOf(false) }
     var showImageInsertDialog by remember { mutableStateOf(false) }
     var showViewModeMenu by remember { mutableStateOf(false) }
+    var isTitleFocused by remember { mutableStateOf(false) }
+
+    val hasPendingSeoMeta = state.article.focusKeyword.isBlank() || state.article.metaDescription.isBlank()
+    val readMinutes = maxOf(1, (state.article.wordCount + 199) / 200)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Blogger-style Top Header: SEO Score, View Mode Picker, Preview, Save, Send/Publish
+        // Premium Blogger-style Top Header with subtle gradient atmosphere
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp
+            tonalElevation = 2.dp
         ) {
-            Column {
+            Column(
+                modifier = Modifier.background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.06f),
+                            Color.Transparent
+                        )
+                    )
+                )
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch {
+                                    val saved = viewModel.saveNow()
+                                    onOpenSeoReport(saved.id)
+                                }
+                            }
                             .testTag("editor_seo_score_badge")
                             .padding(2.dp)
                     ) {
                         SeoScoreRing(
                             score = state.article.lastSeoScore,
-                            size = 40.dp,
+                            size = 42.dp,
                             strokeWidth = 4.dp
                         )
                     }
 
-                    // Compact Blogger-style View Mode Picker (Compose / HTML) — never clips
+                    // Premium View Mode Switcher Pill (Compose / HTML)
                     Box {
                         Surface(
                             onClick = { showViewModeMenu = true },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                             modifier = Modifier.testTag(
                                 if (state.editorMode == EditorMode.RICH_TEXT) "editor_mode_rich" else "editor_mode_html"
                             )
@@ -157,7 +191,7 @@ fun EditorScreen(
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = if (state.editorMode == EditorMode.RICH_TEXT) Icons.Rounded.Edit else Icons.Rounded.Code,
@@ -168,12 +202,14 @@ fun EditorScreen(
                                 Text(
                                     text = if (state.editorMode == EditorMode.RICH_TEXT) "Compose" else "HTML",
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.ArrowDropDown,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -185,6 +221,9 @@ fun EditorScreen(
                             DropdownMenuItem(
                                 text = { Text("Compose view") },
                                 leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                trailingIcon = if (state.editorMode == EditorMode.RICH_TEXT) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                } else null,
                                 onClick = {
                                     showViewModeMenu = false
                                     if (state.showLivePreview) viewModel.toggleLivePreview()
@@ -195,6 +234,9 @@ fun EditorScreen(
                             DropdownMenuItem(
                                 text = { Text("HTML view") },
                                 leadingIcon = { Icon(Icons.Rounded.Code, contentDescription = null) },
+                                trailingIcon = if (state.editorMode == EditorMode.HTML_SOURCE) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                } else null,
                                 onClick = {
                                     showViewModeMenu = false
                                     if (state.showLivePreview) viewModel.toggleLivePreview()
@@ -207,29 +249,51 @@ fun EditorScreen(
 
                     Spacer(Modifier.weight(1f))
 
-                    IconButton(
+                    // Tactile Preview Emulator Toggle
+                    Surface(
                         onClick = { viewModel.toggleLivePreview() },
-                        modifier = Modifier.testTag("editor_mode_preview")
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (state.showLivePreview) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
+                        border = if (state.showLivePreview) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                        } else null,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("editor_mode_preview")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = "Preview Post",
-                            tint = if (state.showLivePreview) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Visibility,
+                                contentDescription = "Preview Post",
+                                tint = if (state.showLivePreview) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     IconButton(
                         onClick = { viewModel.saveManualRevision() },
-                        modifier = Modifier.testTag("editor_save_button")
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("editor_save_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Save,
                             contentDescription = "Save Draft Snapshot",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    // Blogger-style prominent Send/Publish button
+                    // Prominent Blogger-style Publish Pill
                     Button(
                         onClick = {
                             scope.launch {
@@ -237,7 +301,7 @@ fun EditorScreen(
                                 onOpenPublishing(saved.id)
                             }
                         },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -250,110 +314,182 @@ fun EditorScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = "Publish Post",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Publish",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                // Blogger-style clean underlined Title Input directly in header sheet
+                // Editorial Underlined Title Sheet
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 18.dp)
                 ) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 8.dp)
+                    ) {
                         if (state.article.title.isEmpty()) {
                             Text(
                                 text = "Title (English or বাংলা)",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                             )
                         }
                         BasicTextField(
                             value = state.article.title,
                             onValueChange = viewModel::updateTitle,
-                            textStyle = MaterialTheme.typography.titleLarge.copy(
+                            textStyle = MaterialTheme.typography.headlineSmall.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             maxLines = 2,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onFocusChanged { isTitleFocused = it.isFocused }
                                 .testTag("editor_title_input")
                         )
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+                    val underlineColor by animateColorAsState(
+                        targetValue = if (isTitleFocused) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                        },
+                        animationSpec = spring(),
+                        label = "title_underline"
+                    )
+                    HorizontalDivider(
+                        thickness = if (isTitleFocused) 1.5.dp else 1.dp,
+                        color = underlineColor
+                    )
                 }
 
-                // Compact Status + SEO Report bar
+                // Telemetry & Quick Action Strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${state.article.wordCount} words • ${state.article.characterCount} chars • ${state.article.detectedLanguage.name}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "${state.article.wordCount} words • ~${readMinutes}m • ${state.article.detectedLanguage.name}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (state.article.focusKeyword.isNotBlank()) {
+                            Surface(
+                                onClick = { showMetadataSheet = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            ) {
+                                Text(
+                                    text = state.article.focusKeyword,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (state.isSaving) "Saving..." else if (state.lastSavedTimestamp != null) "Saved" else "Draft",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.pass
-                        )
-                        TextButton(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (state.isSaving) semantic.warning else semantic.pass)
+                            )
+                            Text(
+                                text = if (state.isSaving) "Saving" else if (state.lastSavedTimestamp != null) "Saved" else "Draft",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (state.isSaving) semantic.warning else semantic.pass,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Surface(
                             onClick = {
                                 scope.launch {
                                     val saved = viewModel.saveNow()
                                     onOpenSeoReport(saved.id)
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(30.dp)
-                                .testTag("editor_full_seo_report_btn")
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.testTag("editor_full_seo_report_btn")
                         ) {
-                            Text("SEO Report", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                text = "SEO Report",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
             }
         }
 
-        state.statusMessage?.let { msg ->
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = state.statusMessage != null,
+            enter = fadeIn(animationSpec = spring()),
+            exit = fadeOut(animationSpec = spring())
+        ) {
+            state.statusMessage?.let { msg ->
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { viewModel.clearStatusMessage() }) {
-                        Text("OK")
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viewModel.clearStatusMessage() }) {
+                            Text("OK")
+                        }
                     }
                 }
             }
         }
 
-        // Main Editor Canvas
+        // Main Editor Canvas or Live Preview Emulator
         when {
             state.showLivePreview -> {
                 Column(
@@ -363,13 +499,19 @@ fun EditorScreen(
                 ) {
                     NativeHtmlPreview(
                         title = state.article.title,
-                        html = state.htmlSource
+                        html = state.htmlSource,
+                        slug = state.article.slug,
+                        tags = state.article.tags.ifEmpty { state.article.categories },
+                        featuredImageUri = state.article.featuredImageUri,
+                        featuredImageAlt = state.article.featuredImageAlt,
+                        wordCount = state.article.wordCount
                     )
                 }
             }
             state.editorMode == EditorMode.RICH_TEXT -> {
                 RichTextEditorPane(
                     state = state,
+                    hasPendingSeoMeta = hasPendingSeoMeta,
                     onOpenSettings = { showMetadataSheet = true },
                     onFocusBlock = viewModel::setFocusedBlock,
                     onConsumedAutoFocus = viewModel::clearPendingFocus,
@@ -398,6 +540,7 @@ fun EditorScreen(
             else -> {
                 HtmlSourceEditorPane(
                     state = state,
+                    hasPendingSeoMeta = hasPendingSeoMeta,
                     onOpenSettings = { showMetadataSheet = true },
                     onHtmlChange = viewModel::updateHtmlSource,
                     onFormat = viewModel::formatHtmlDocument,
@@ -526,6 +669,7 @@ private fun blockTypeShortLabel(type: BlockType?): String = when (type) {
 @Composable
 private fun RichTextEditorPane(
     state: EditorUiState,
+    hasPendingSeoMeta: Boolean,
     onOpenSettings: () -> Unit,
     onFocusBlock: (String) -> Unit,
     onConsumedAutoFocus: () -> Unit,
@@ -546,12 +690,14 @@ private fun RichTextEditorPane(
     var showTextStyleMenu by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Blogger-style Formatting Toolbar + Post Settings gear on the right
-        Surface(color = MaterialTheme.colorScheme.surface) {
+        // Sleek Blogger-style Formatting Ribbon + Pinned Settings Gear
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -559,21 +705,35 @@ private fun RichTextEditorPane(
                         .weight(1f)
                         .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    IconButton(onClick = onUndo, enabled = state.canUndo) {
-                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                    }
-                    IconButton(onClick = onRedo, enabled = state.canRedo) {
-                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
-                    }
+                    ToolbarIconButton(
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        contentDescription = "Undo",
+                        enabled = state.canUndo,
+                        onClick = onUndo
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.AutoMirrored.Rounded.Redo,
+                        contentDescription = "Redo",
+                        enabled = state.canRedo,
+                        onClick = onRedo
+                    )
 
-                    // Blogger-style Paragraph / Heading selector dropdown
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(22.dp)
+                            .padding(horizontal = 3.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+
+                    // Paragraph / Heading selector dropdown
                     Box {
                         Surface(
                             onClick = { showTextStyleMenu = true },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -582,12 +742,14 @@ private fun RichTextEditorPane(
                                 Text(
                                     text = blockTypeShortLabel(focusedBlock?.type),
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.ArrowDropDown,
                                     contentDescription = "Text Style",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -597,14 +759,17 @@ private fun RichTextEditorPane(
                             onDismissRequest = { showTextStyleMenu = false }
                         ) {
                             listOf(
-                                BlockType.PARAGRAPH to "Normal (Paragraph)",
-                                BlockType.H1 to "Major heading (H1)",
-                                BlockType.H2 to "Heading (H2)",
-                                BlockType.H3 to "Subheading (H3)",
-                                BlockType.BLOCKQUOTE to "Blockquote"
-                            ).forEach { (type, title) ->
+                                Triple(BlockType.PARAGRAPH, "Normal", MaterialTheme.typography.bodyMedium),
+                                Triple(BlockType.H1, "Major heading", MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)),
+                                Triple(BlockType.H2, "Heading", MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)),
+                                Triple(BlockType.H3, "Subheading", MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)),
+                                Triple(BlockType.BLOCKQUOTE, "Blockquote", MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic))
+                            ).forEach { (type, title, previewStyle) ->
                                 DropdownMenuItem(
-                                    text = { Text(title) },
+                                    text = { Text(title, style = previewStyle) },
+                                    trailingIcon = if (focusedBlock?.type == type) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                    } else null,
                                     onClick = {
                                         showTextStyleMenu = false
                                         onChangeBlockType(type)
@@ -614,87 +779,127 @@ private fun RichTextEditorPane(
                         }
                     }
 
-                    IconButton(onClick = { onToggleStyle(true, false, false, false) }) {
-                        Icon(
-                            Icons.Rounded.FormatBold,
-                            contentDescription = "Bold",
-                            tint = if (focusedBlock?.style?.bold == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onToggleStyle(false, true, false, false) }) {
-                        Icon(
-                            Icons.Rounded.FormatItalic,
-                            contentDescription = "Italic",
-                            tint = if (focusedBlock?.style?.italic == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onToggleStyle(false, false, true, false) }) {
-                        Icon(
-                            Icons.Rounded.FormatUnderlined,
-                            contentDescription = "Underline",
-                            tint = if (focusedBlock?.style?.underline == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onToggleStyle(false, false, false, true) }) {
-                        Icon(
-                            Icons.Rounded.FormatStrikethrough,
-                            contentDescription = "Strikethrough",
-                            tint = if (focusedBlock?.style?.strikethrough == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onChangeBlockType(BlockType.UNORDERED_LIST_ITEM) }) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.FormatListBulleted,
-                            contentDescription = "Bulleted list",
-                            tint = if (focusedBlock?.type == BlockType.UNORDERED_LIST_ITEM) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onChangeBlockType(BlockType.ORDERED_LIST_ITEM) }) {
-                        Icon(
-                            Icons.Rounded.FormatListNumbered,
-                            contentDescription = "Numbered list",
-                            tint = if (focusedBlock?.type == BlockType.ORDERED_LIST_ITEM) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onChangeBlockType(BlockType.BLOCKQUOTE) }) {
-                        Icon(
-                            Icons.Rounded.FormatQuote,
-                            contentDescription = "Quote",
-                            tint = if (focusedBlock?.type == BlockType.BLOCKQUOTE) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = onOpenLinkDialog) {
-                        Icon(Icons.Rounded.Link, contentDescription = "Insert link")
-                    }
-                    IconButton(onClick = onOpenImageDialog) {
-                        Icon(Icons.Rounded.Image, contentDescription = "Insert image")
-                    }
-                    IconButton(onClick = onInsertTable) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = "Insert table")
-                    }
-                    IconButton(onClick = onInsertDivider) {
-                        Icon(Icons.Rounded.HorizontalRule, contentDescription = "Insert horizontal line")
-                    }
+                    Spacer(Modifier.width(2.dp))
+
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatBold,
+                        contentDescription = "Bold",
+                        selected = focusedBlock?.style?.bold == true,
+                        onClick = { onToggleStyle(true, false, false, false) }
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatItalic,
+                        contentDescription = "Italic",
+                        selected = focusedBlock?.style?.italic == true,
+                        onClick = { onToggleStyle(false, true, false, false) }
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatUnderlined,
+                        contentDescription = "Underline",
+                        selected = focusedBlock?.style?.underline == true,
+                        onClick = { onToggleStyle(false, false, true, false) }
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatStrikethrough,
+                        contentDescription = "Strikethrough",
+                        selected = focusedBlock?.style?.strikethrough == true,
+                        onClick = { onToggleStyle(false, false, false, true) }
+                    )
+
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(22.dp)
+                            .padding(horizontal = 3.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+
+                    ToolbarIconButton(
+                        icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        contentDescription = "Bulleted list",
+                        selected = focusedBlock?.type == BlockType.UNORDERED_LIST_ITEM,
+                        onClick = { onChangeBlockType(BlockType.UNORDERED_LIST_ITEM) }
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatListNumbered,
+                        contentDescription = "Numbered list",
+                        selected = focusedBlock?.type == BlockType.ORDERED_LIST_ITEM,
+                        onClick = { onChangeBlockType(BlockType.ORDERED_LIST_ITEM) }
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatQuote,
+                        contentDescription = "Quote",
+                        selected = focusedBlock?.type == BlockType.BLOCKQUOTE,
+                        onClick = { onChangeBlockType(BlockType.BLOCKQUOTE) }
+                    )
+
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(22.dp)
+                            .padding(horizontal = 3.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    )
+
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.Link,
+                        contentDescription = "Insert link",
+                        selected = !focusedBlock?.style?.linkUrl.isNullOrBlank(),
+                        onClick = onOpenLinkDialog
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.Image,
+                        contentDescription = "Insert image",
+                        onClick = onOpenImageDialog
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.TableChart,
+                        contentDescription = "Insert table",
+                        onClick = onInsertTable
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.HorizontalRule,
+                        contentDescription = "Insert horizontal line",
+                        onClick = onInsertDivider
+                    )
                 }
 
-                // Blogger-style Settings gear icon pinned on the right
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("editor_meta_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Post & SEO Settings",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                VerticalDivider(
+                    modifier = Modifier
+                        .height(24.dp)
+                        .padding(horizontal = 4.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                )
+
+                // Pinned Post Settings Gear with subtle attention dot if SEO meta incomplete
+                Box(modifier = Modifier.testTag("editor_meta_button")) {
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Post & SEO Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (hasPendingSeoMeta) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(SeoTheme.semantic.warning)
+                        )
+                    }
                 }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
-        // Seamless Blogger-style continuous writing sheet (no heavy boxes around every line)
+        // Seamless Editorial Writing Sheet
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -703,8 +908,8 @@ private fun RichTextEditorPane(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                contentPadding = PaddingValues(top = 16.dp, bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(state.richBlocks, key = { _, block -> block.id }) { index, block ->
                     val orderedNumber = if (block.type == BlockType.ORDERED_LIST_ITEM) {
@@ -732,31 +937,84 @@ private fun RichTextEditorPane(
                 }
 
                 item {
-                    // Tapping blank space below continues writing cleanly
+                    // Tapping open canvas area continues writing seamlessly
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 120.dp)
+                            .heightIn(min = 140.dp)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 onInsertParagraph()
                             }
-                            .padding(top = 12.dp)
+                            .padding(top = 14.dp)
                     ) {
-                        TextButton(
+                        Surface(
                             onClick = onInsertParagraph,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                             modifier = Modifier.testTag("editor_add_block_button")
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("New Paragraph", style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    "New Paragraph",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        } else {
+            Color.Transparent
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        } else null,
+        modifier = Modifier.size(36.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = when {
+                    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    selected -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(19.dp)
+            )
         }
     }
 }
@@ -774,6 +1032,7 @@ private fun BloggerCanvasBlockRow(
     onTextChange: (String) -> Unit,
     onRemove: () -> Unit
 ) {
+    val semantic = SeoTheme.semantic
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(shouldAutoFocus) {
         if (shouldAutoFocus) {
@@ -782,12 +1041,19 @@ private fun BloggerCanvasBlockRow(
         }
     }
 
+    val topBreathing = when (block.type) {
+        BlockType.H1 -> 10.dp
+        BlockType.H2 -> 8.dp
+        BlockType.H3 -> 6.dp
+        else -> 2.dp
+    }
+
     val textStyle = when (block.type) {
-        BlockType.H1 -> MaterialTheme.typography.headlineMedium
-        BlockType.H2 -> MaterialTheme.typography.headlineSmall
-        BlockType.H3 -> MaterialTheme.typography.titleLarge
-        BlockType.BLOCKQUOTE -> MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic)
-        else -> MaterialTheme.typography.bodyLarge
+        BlockType.H1 -> MaterialTheme.typography.headlineMedium.copy(lineHeight = 34.sp)
+        BlockType.H2 -> MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp)
+        BlockType.H3 -> MaterialTheme.typography.titleLarge.copy(lineHeight = 28.sp)
+        BlockType.BLOCKQUOTE -> MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic, lineHeight = 26.sp)
+        else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
     }.copy(
         fontWeight = if (block.style.bold || block.type in listOf(BlockType.H1, BlockType.H2, BlockType.H3)) FontWeight.Bold else FontWeight.Normal,
         fontStyle = if (block.style.italic || block.type == BlockType.BLOCKQUOTE) FontStyle.Italic else FontStyle.Normal,
@@ -803,9 +1069,19 @@ private fun BloggerCanvasBlockRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
+            .padding(top = topBreathing, bottom = 2.dp),
         verticalAlignment = Alignment.Top
     ) {
+        // Subtle editorial cursor-margin indicator without boxing the writing flow
+        Box(
+            modifier = Modifier
+                .padding(end = 8.dp, top = 6.dp)
+                .width(2.5.dp)
+                .height(if (isFocused) 18.dp else 0.dp)
+                .clip(CircleShape)
+                .background(if (isFocused) MaterialTheme.colorScheme.primary else Color.Transparent)
+        )
+
         when (block.type) {
             BlockType.DIVIDER -> {
                 HorizontalDivider(
@@ -816,42 +1092,55 @@ private fun BloggerCanvasBlockRow(
                 )
             }
             BlockType.IMAGE -> {
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                 ) {
                     AsyncImage(
                         model = block.imageUrl,
                         contentDescription = block.imageAlt,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(170.dp)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(12.dp)),
                         contentScale = ContentScale.Crop
                     )
-                    Text(
-                        text = "ALT: ${block.imageAlt.ifBlank { "(Missing ALT)" }}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (block.imageAlt.isNotBlank()) semantic.passContainer else semantic.warningContainer,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = if (block.imageAlt.isNotBlank()) "ALT: ${block.imageAlt}" else "Missing ALT text",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (block.imageAlt.isNotBlank()) semantic.pass else semantic.warning,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
             BlockType.TABLE -> {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Table (${block.tableRows.size} rows)", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "Table (${block.tableRows.size} rows)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     block.tableRows.forEach { row ->
-                        Text(row.joinToString(" | "), style = MaterialTheme.typography.bodySmall)
+                        Text(row.joinToString("  |  "), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -859,8 +1148,8 @@ private fun BloggerCanvasBlockRow(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                         .padding(10.dp)
                 ) {
                     Text("Custom HTML Block", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -873,15 +1162,16 @@ private fun BloggerCanvasBlockRow(
                         modifier = Modifier
                             .padding(end = 10.dp, top = 4.dp)
                             .width(3.dp)
-                            .height(24.dp)
+                            .height(22.dp)
                             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
                     )
                 } else if (block.type == BlockType.UNORDERED_LIST_ITEM || block.type == BlockType.ORDERED_LIST_ITEM) {
                     Text(
                         text = if (block.type == BlockType.UNORDERED_LIST_ITEM) "•" else "$orderedNumber.",
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 6.dp, end = 10.dp)
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 2.dp, end = 10.dp)
                     )
                 }
 
@@ -929,7 +1219,7 @@ private fun BloggerCanvasBlockRow(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Remove block",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -940,6 +1230,7 @@ private fun BloggerCanvasBlockRow(
 @Composable
 private fun HtmlSourceEditorPane(
     state: EditorUiState,
+    hasPendingSeoMeta: Boolean,
     onOpenSettings: () -> Unit,
     onHtmlChange: (String) -> Unit,
     onFormat: () -> Unit,
@@ -959,37 +1250,77 @@ private fun HtmlSourceEditorPane(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                IconButton(onClick = onUndo, enabled = state.canUndo) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo HTML")
-                }
-                IconButton(onClick = onRedo, enabled = state.canRedo) {
-                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo HTML")
-                }
-                IconButton(onClick = onFormat, modifier = Modifier.testTag("html_format_button")) {
-                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Format HTML")
-                }
-                IconButton(onClick = onOpenFindReplace, modifier = Modifier.testTag("html_find_replace_button")) {
-                    Icon(Icons.Rounded.FindReplace, contentDescription = "Search and Replace")
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (state.htmlValidation.isValid) "Valid HTML" else "${state.htmlValidation.errors.size} Error(s)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (state.htmlValidation.isValid) semantic.pass else semantic.error
+                ToolbarIconButton(
+                    icon = Icons.AutoMirrored.Rounded.Undo,
+                    contentDescription = "Undo HTML",
+                    enabled = state.canUndo,
+                    onClick = onUndo
+                )
+                ToolbarIconButton(
+                    icon = Icons.AutoMirrored.Rounded.Redo,
+                    contentDescription = "Redo HTML",
+                    enabled = state.canRedo,
+                    onClick = onRedo
                 )
                 IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("editor_meta_button")
+                    onClick = onFormat,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("html_format_button")
                 ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Post & SEO Settings")
+                    Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Format HTML", modifier = Modifier.size(19.dp))
+                }
+                IconButton(
+                    onClick = onOpenFindReplace,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("html_find_replace_button")
+                ) {
+                    Icon(Icons.Rounded.FindReplace, contentDescription = "Search and Replace", modifier = Modifier.size(19.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (state.htmlValidation.isValid) semantic.passContainer else semantic.errorContainer
+                ) {
+                    Text(
+                        text = if (state.htmlValidation.isValid) "Valid HTML" else "${state.htmlValidation.errors.size} Error(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.htmlValidation.isValid) semantic.pass else semantic.error,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Box(modifier = Modifier.testTag("editor_meta_button")) {
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "Post & SEO Settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (hasPendingSeoMeta) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(semantic.warning)
+                        )
+                    }
                 }
             }
         }
