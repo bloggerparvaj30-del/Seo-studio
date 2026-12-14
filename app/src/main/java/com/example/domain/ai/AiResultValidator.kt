@@ -16,7 +16,8 @@ class AiResultValidator @Inject constructor(
         rawJsonOrText: String,
         fallbackTopic: String,
         fallbackKeyword: String,
-        modelUsed: String
+        modelUsed: String,
+        requestedWordCount: Int? = null
     ): AiGeneratedArticle {
         val cleaned = unwrapCodeFenceIfPresent(rawJsonOrText.trim())
         if (cleaned.isBlank()) {
@@ -24,7 +25,6 @@ class AiResultValidator @Inject constructor(
         }
 
         val json = runCatching { JSONObject(cleaned) }.getOrElse { parseErr ->
-            // Fallback: if a custom backend proxy returned HTML instead of JSON, wrap cleanly if valid
             if (cleaned.contains("<h2") || cleaned.contains("<p>")) {
                 return validateAndSanitizeFields(
                     title = fallbackTopic.ifBlank { "Generated Article" },
@@ -33,7 +33,8 @@ class AiResultValidator @Inject constructor(
                     slug = SlugUtils.toSlug(fallbackTopic),
                     secondaryKeywords = emptyList(),
                     htmlContent = cleaned,
-                    modelUsed = modelUsed
+                    modelUsed = modelUsed,
+                    requestedWordCount = requestedWordCount
                 )
             }
             throw AiProviderException.InvalidResponse(
@@ -65,7 +66,8 @@ class AiResultValidator @Inject constructor(
             slug = slug,
             secondaryKeywords = secondaryKeywords,
             htmlContent = htmlRaw,
-            modelUsed = modelUsed
+            modelUsed = modelUsed,
+            requestedWordCount = requestedWordCount
         )
     }
 
@@ -76,7 +78,8 @@ class AiResultValidator @Inject constructor(
         slug: String,
         secondaryKeywords: List<String>,
         htmlContent: String,
-        modelUsed: String
+        modelUsed: String,
+        requestedWordCount: Int? = null
     ): AiGeneratedArticle {
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank()) {
@@ -109,7 +112,8 @@ class AiResultValidator @Inject constructor(
             secondaryKeywords = secondaryKeywords,
             htmlContent = normalizedHtml,
             plainText = plain,
-            modelUsed = modelUsed
+            modelUsed = modelUsed,
+            requestedWordCount = requestedWordCount
         )
     }
 

@@ -6,6 +6,7 @@ import com.example.core.database.dao.SeoReportDao
 import com.example.core.database.entity.ArticleRevisionEntity
 import com.example.core.database.entity.SeoCheckResultEntity
 import com.example.core.database.entity.SeoReportEntity
+import com.example.domain.editor.RichTextHtmlConverter
 import com.example.domain.model.Article
 import com.example.domain.model.ArticleRevision
 import com.example.domain.model.BackupBundle
@@ -83,8 +84,12 @@ class BackupRepository @Inject constructor(
     fun exportArticleAsHtmlDocument(article: Article): String {
         val title = escapeHtml(article.seoTitle.ifBlank { article.title })
         val desc = escapeHtml(article.metaDescription)
-        val canonical = escapeHtml(article.canonicalUrl)
+        val safeCanonicalRaw = RichTextHtmlConverter.sanitizeHrefUrl(article.canonicalUrl)
+            ?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+            .orEmpty()
+        val canonical = escapeHtml(safeCanonicalRaw)
         val robots = escapeHtml(article.robotsMeta.ifBlank { "index, follow" })
+        val sanitizedBody = RichTextHtmlConverter.sanitizeForSafePreview(article.htmlContent)
 
         return """
             <!DOCTYPE html>
@@ -100,7 +105,7 @@ class BackupRepository @Inject constructor(
             <body>
               <article>
                 <h1>${escapeHtml(article.title)}</h1>
-                ${article.htmlContent}
+                $sanitizedBody
               </article>
             </body>
             </html>

@@ -14,11 +14,13 @@ import com.example.domain.ai.AiArticleRequest
 import com.example.domain.ai.AiGeneratedArticle
 import com.example.domain.ai.AiGenerationAction
 import com.example.domain.ai.AiLanguage
+import com.example.domain.ai.AiModelCatalog
 import com.example.domain.ai.AiProviderConfig
 import com.example.domain.ai.AiProviderException
 import com.example.domain.ai.AiTone
 import com.example.domain.ai.AiWordCountPreset
 import com.example.domain.ai.AiWritingStyle
+import com.example.domain.ai.WordCountEvaluator
 import com.example.domain.model.Article
 import com.example.domain.model.ScoringConfig
 import com.example.domain.text.MultilingualTextProcessor
@@ -75,10 +77,12 @@ class AiWriterViewModel @Inject constructor(
                 scoringConfig = prefs.scoringConfig
                 _uiState.update {
                     it.copy(
+                        uiLanguage = prefs.appLanguage,
                         providerMode = prefs.aiProviderMode,
                         backendEndpointUrl = prefs.aiBackendEndpointUrl,
                         modelId = prefs.aiModelId,
-                        consentGranted = prefs.aiConsentGranted
+                        consentGranted = prefs.hasValidAiConsentForActiveDestination,
+                        consentDestinationKey = prefs.aiConsentDestinationKey
                     )
                 }
             }
@@ -112,13 +116,37 @@ class AiWriterViewModel @Inject constructor(
 
     fun saveProviderSettings(mode: AiProviderMode, endpointUrl: String, modelId: String) {
         viewModelScope.launch {
-            preferencesRepository.setAiProviderMode(mode)
-            preferencesRepository.setAiBackendEndpointUrl(endpointUrl)
-            preferencesRepository.setAiModelId(modelId)
+            try {
+                val validatedModel = AiModelCatalog.validateModel(mode, modelId)
+                val validatedEndpoint = if (mode == AiProviderMode.FIREBASE_GEMINI) {
+                    endpointUrl.trim()
+                } else {
+                    AiModelCatalog.validateHttpsBackendEndpoint(endpointUrl)
+                }
+                preferencesRepository.setAiProviderMode(mode)
+                preferencesRepository.setAiBackendEndpointUrl(validatedEndpoint)
+                preferencesRepository.setAiModelId(validatedModel)
+                _uiState.update {
+                    it.copy(
+                        showProviderSettingsSheet = false,
+                        errorMessage = null,
+                        statusMessage = "AI provider configuration saved ($validatedModel)."
+                    )
+                }
+            } catch (e: AiProviderException) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Invalid AI provider settings.") }
+            }
+        }
+    }
+
+    fun revokeAiConsent() {
+        viewModelScope.launch {
+            preferencesRepository.revokeAiConsent()
             _uiState.update {
                 it.copy(
-                    showProviderSettingsSheet = false,
-                    statusMessage = "AI provider configuration saved."
+                    consentGranted = false,
+                    consentDestinationKey = "",
+                    statusMessage = "AI data sharing consent revoked."
                 )
             }
         }
@@ -126,8 +154,19 @@ class AiWriterViewModel @Inject constructor(
 
     fun grantConsentAndRunPending() {
         viewModelScope.launch {
-            preferencesRepository.setAiConsentGranted(true)
-            _uiState.update { it.copy(consentGranted = true, showConsentDialog = false, errorMessage = null) }
+            val state = _uiState.value
+            preferencesRepository.grantAiConsentForDestination(state.providerMode, state.backendEndpointUrl)
+            _uiState.update {
+                it.copy(
+                    consentGranted = true,
+                    consentDestinationKey = com.example.domain.ai.AiDestinationConsent.signatureFor(
+                        state.providerMode,
+                        state.backendEndpointUrl
+                    ),
+                    showConsentDialog = false,
+                    errorMessage = null
+                )
+            }
             val action = lastPendingAction
             if (action != null) {
                 runAction(action)
@@ -141,7 +180,13 @@ class AiWriterViewModel @Inject constructor(
 
     fun runAction(action: AiGenerationAction) {
         val state = _uiState.value
-        if (!state.consentGranted) {
+        val validConsent = state.consentGranted && com.example.domain.ai.AiDestinationConsent.isConsentValid(
+            consentGranted = state.consentGranted,
+            consentedDestinationKey = state.consentDestinationKey,
+            mode = state.providerMode,
+            backendEndpointUrl = state.backendEndpointUrl
+        )
+        if (!validConsent) {
             lastPendingAction = action
             _uiState.update { it.copy(showConsentDialog = true) }
             return
@@ -170,11 +215,14 @@ class AiWriterViewModel @Inject constructor(
                     mode = state.providerMode,
                     backendEndpointUrl = state.backendEndpointUrl,
                     modelId = state.modelId,
-                    consentGranted = state.consentGranted
+                    consentGranted = validConsent,
+                    consentedDestinationKey = state.consentDestinationKey
                 )
 
                 when (action) {
-                    AiGenerationAction.GENERATE_ARTICLE, AiGenerationAction.REGENERATE_ARTICLE -> {
+                    AiGenerationAction.GENERATE_ARTICLE,
+                    AiGenerationAction.REGENERATE_ARTICLE,
+                    AiGenerationAction.EXPAND_ARTICLE -> {
                         val generated = aiArticleGenerator.generateFullArticle(
                             request = request,
                             targetArticleId = state.targetArticleId,
@@ -183,14 +231,21 @@ class AiWriterViewModel @Inject constructor(
                                 _uiState.update { it.copy(streamingBuffer = partial) }
                             }
                         )
+                        val actualWords = generated.seoReport?.textMetrics?.wordCount
+                            ?: textProcessor.countWords(generated.plainText)
+                        val validation = WordCountEvaluator.evaluate(
+                            requestedWords = request.targetWordCount,
+                            actualWords = actualWords
+                        )
                         _uiState.update {
                             it.copy(
                                 isGenerating = false,
                                 activeAction = null,
                                 generatedArticle = generated,
+                                wordCountValidation = validation,
                                 lastSnippetOutput = null,
                                 streamingBuffer = "",
-                                statusMessage = "Generated ${generated.seoReport?.textMetrics?.wordCount ?: 0} words • SEO Score ${generated.seoReport?.totalScore ?: 0}/100"
+                                statusMessage = "${action.displayName}: $actualWords/${request.targetWordCount} words • SEO Score ${generated.seoReport?.totalScore ?: 0}/100"
                             )
                         }
                     }
@@ -246,16 +301,20 @@ class AiWriterViewModel @Inject constructor(
                             val mergedHtml = "${current.htmlContent}\n$fragmentHtml".trim()
                             val plain = textProcessor.extractPlainTextFromHtml(mergedHtml)
                             val updated = current.copy(htmlContent = mergedHtml, plainText = plain)
-                            val evaluated = updated.copy(
-                                seoReport = aiArticleGenerator.evaluateGeneratedArticle(updated, request.primaryKeyword, scoringConfig)
+                            val evaluatedReport = aiArticleGenerator.evaluateGeneratedArticle(updated, request.primaryKeyword, scoringConfig)
+                            val evaluated = updated.copy(seoReport = evaluatedReport)
+                            val validation = WordCountEvaluator.evaluate(
+                                requestedWords = state.effectiveWordCount,
+                                actualWords = evaluatedReport.textMetrics.wordCount
                             )
                             _uiState.update {
                                 it.copy(
                                     isGenerating = false,
                                     activeAction = null,
                                     generatedArticle = evaluated,
+                                    wordCountValidation = validation,
                                     streamingBuffer = "",
-                                    statusMessage = "Appended ${action.displayName} to article."
+                                    statusMessage = "Appended ${action.displayName} (${evaluatedReport.textMetrics.wordCount} words total)."
                                 )
                             }
                         } else {
@@ -455,12 +514,17 @@ class AiWriterViewModel @Inject constructor(
             scoringConfig
         )
         _uiState.update {
+            val validation = WordCountEvaluator.evaluate(
+                requestedWords = it.effectiveWordCount,
+                actualWords = report.textMetrics.wordCount
+            )
             it.copy(
                 topic = entry.topic,
                 primaryKeyword = entry.focusKeyword,
                 secondaryKeywordsCsv = secKeywords.joinToString(", "),
                 language = lang,
-                generatedArticle = restored.copy(seoReport = report),
+                generatedArticle = restored.copy(seoReport = report, requestedWordCount = it.effectiveWordCount),
+                wordCountValidation = validation,
                 showHistorySheet = false,
                 statusMessage = "Loaded saved AI draft (${entry.wordCount} words)."
             )

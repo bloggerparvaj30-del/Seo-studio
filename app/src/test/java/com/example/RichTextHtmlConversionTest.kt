@@ -142,4 +142,30 @@ class RichTextHtmlConversionTest {
         assertFalse(res.isValid)
         assertTrue(res.errors.isNotEmpty())
     }
+
+    @Test
+    fun `sanitization blocks javascript URIs, event handlers, and script tags across blocks and preview`() {
+        val block = RichBlock(type = BlockType.PARAGRAPH, text = "Click me")
+        val unsafeLinked = RichTextHtmlConverter.applyLinkInRange(block, 0, block.text.length, "java\nscript:alert(1)")
+        assertTrue(unsafeLinked.inlineSpans.none { !it.linkUrl.isNullOrBlank() })
+
+        val dirtyHtml = """
+            <p><a href="javascript:alert(1)" onclick="evil()">Bad Link</a> and <a href="https://safe.example.com">Safe Link</a></p>
+            <img src="javascript:alert(2)" onerror="alert(3)" alt="bad" />
+            <div class="custom-callout" onclick="steal()">Banner<script>alert(4)</script></div>
+        """.trimIndent()
+        val sanitizedPreview = RichTextHtmlConverter.sanitizeForSafePreview(dirtyHtml)
+        assertFalse(sanitizedPreview.contains("javascript:", ignoreCase = true))
+        assertFalse(sanitizedPreview.contains("<script", ignoreCase = true))
+        assertFalse(sanitizedPreview.contains("onerror", ignoreCase = true))
+        assertFalse(sanitizedPreview.contains("onclick", ignoreCase = true))
+        assertTrue(sanitizedPreview.contains("custom-callout"))
+        assertTrue(sanitizedPreview.contains("https://safe.example.com"))
+
+        val (blocks, _) = RichTextHtmlConverter.htmlToBlocks(dirtyHtml)
+        val roundTripped = RichTextHtmlConverter.blocksToHtml(blocks)
+        assertFalse(roundTripped.contains("javascript:", ignoreCase = true))
+        assertFalse(roundTripped.contains("<script", ignoreCase = true))
+        assertFalse(roundTripped.contains("onclick", ignoreCase = true))
+    }
 }

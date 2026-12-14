@@ -302,10 +302,13 @@ fun NativeHtmlPreview(
                         )
                     }
 
-                    if (featuredImageUri.isNotBlank()) {
+                    val safeFeaturedUri = remember(featuredImageUri) {
+                        RichTextHtmlConverter.sanitizeImageSrc(featuredImageUri)
+                    }
+                    if (safeFeaturedUri.isNotBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             AsyncImage(
-                                model = featuredImageUri,
+                                model = safeFeaturedUri,
                                 contentDescription = featuredImageAlt.ifBlank { "Featured image" },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -521,16 +524,19 @@ private fun PreviewBlockItem(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            AsyncImage(
-                model = block.imageUrl,
-                contentDescription = block.imageAlt.ifBlank { "Article image" },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(chromeColor),
-                contentScale = ContentScale.Crop
-            )
+            val safeImgSrc = remember(block.imageUrl) { RichTextHtmlConverter.sanitizeImageSrc(block.imageUrl) }
+            if (safeImgSrc.isNotBlank()) {
+                AsyncImage(
+                    model = safeImgSrc,
+                    contentDescription = block.imageAlt.ifBlank { "Article image" },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(chromeColor),
+                    contentScale = ContentScale.Crop
+                )
+            }
             val displayCap = block.imageCaption.ifBlank { block.imageAlt }
             if (displayCap.isNotBlank()) {
                 Text(

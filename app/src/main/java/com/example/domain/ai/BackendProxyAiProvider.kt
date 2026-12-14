@@ -28,10 +28,12 @@ class BackendProxyAiProvider @Inject constructor(
             systemInstruction = systemInstruction,
             prompt = prompt,
             responseFormat = "json_article",
-            targetWordCount = request.targetWordCount
+            targetWordCount = request.targetWordCount,
+            onStreamProgress = onStreamProgress
         )
 
-        val modelUsed = dto.modelUsed?.ifBlank { null } ?: config.modelId.ifBlank { config.mode.name }
+        val modelUsed = dto.modelUsed?.ifBlank { null }
+            ?: config.modelId.ifBlank { AiModelCatalog.defaultModelFor(config.mode) }
         if (!dto.htmlContent.isNullOrBlank() && !dto.title.isNullOrBlank()) {
             return resultValidator.validateAndSanitizeFields(
                 title = dto.title,
@@ -40,17 +42,18 @@ class BackendProxyAiProvider @Inject constructor(
                 slug = dto.slug.orEmpty(),
                 secondaryKeywords = dto.secondaryKeywords.orEmpty(),
                 htmlContent = dto.htmlContent,
-                modelUsed = modelUsed
+                modelUsed = modelUsed,
+                requestedWordCount = request.targetWordCount
             )
         }
 
         val rawPayload = dto.text.orEmpty()
-        onStreamProgress(rawPayload)
         return resultValidator.parseAndValidateStructuredArticle(
             rawJsonOrText = rawPayload,
             fallbackTopic = request.topic,
             fallbackKeyword = request.primaryKeyword,
-            modelUsed = modelUsed
+            modelUsed = modelUsed,
+            requestedWordCount = request.targetWordCount
         )
     }
 
@@ -71,13 +74,13 @@ class BackendProxyAiProvider @Inject constructor(
             systemInstruction = systemInstruction,
             prompt = prompt,
             responseFormat = "text_or_html",
-            targetWordCount = null
+            targetWordCount = null,
+            onStreamProgress = onStreamProgress
         )
 
         val result = dto.text?.takeIf { it.isNotBlank() }
             ?: dto.htmlContent?.takeIf { it.isNotBlank() }
             ?: throw AiProviderException.InvalidResponse("AI backend returned an empty response payload.")
-        onStreamProgress(result)
         return result.trim()
     }
 }

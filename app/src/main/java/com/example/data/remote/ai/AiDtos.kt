@@ -11,7 +11,8 @@ data class BackendAiGenerateRequestDto(
     val systemInstruction: String,
     val prompt: String,
     val responseFormat: String = "json",
-    val targetWordCount: Int? = null
+    val targetWordCount: Int? = null,
+    val stream: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
@@ -24,6 +25,17 @@ data class BackendAiGenerateResponseDto(
     val htmlContent: String? = null,
     val text: String? = null,
     val modelUsed: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class BackendAiSseEventDto(
+    val type: String? = null,
+    val delta: String? = null,
+    val text: String? = null,
+    val modelUsed: String? = null,
+    val result: BackendAiGenerateResponseDto? = null,
+    val error: String? = null,
+    val message: String? = null
 )
 
 @JsonClass(generateAdapter = true)

@@ -38,8 +38,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import com.example.core.database.entity.AiGenerationHistoryEntity
 import com.example.core.preferences.AiProviderMode
+import com.example.domain.ai.AiDestinationConsent
+import com.example.domain.ai.AiModelCatalog
+import com.example.domain.ai.AiProviderException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,14 +52,12 @@ import java.util.Locale
 @Composable
 fun AiConsentDialog(
     providerMode: AiProviderMode,
+    backendEndpointUrl: String = "",
     onAccept: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val providerName = when (providerMode) {
-        AiProviderMode.FIREBASE_GEMINI -> "Gemini via Firebase AI Logic"
-        AiProviderMode.BACKEND_GEMINI -> "Gemini via your configured HTTPS backend"
-        AiProviderMode.BACKEND_OPENAI -> "OpenAI via your configured HTTPS backend"
-    }
+    val serviceName = AiDestinationConsent.destinationServiceName(providerMode)
+    val hostLabel = AiDestinationConsent.destinationHostLabel(providerMode, backendEndpointUrl)
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
@@ -62,11 +65,11 @@ fun AiConsentDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Only the article topic, prompt instructions, and selected text you submit will be sent to $providerName.",
+                    text = "Only the article topic, prompt instructions, and selected text you explicitly submit will be sent to $serviceName (destination: $hostLabel).",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = "SEO Studio never sends private credentials, Blogger/WordPress tokens, or unpublished articles without your action.",
+                    text = "Changing your AI provider or backend host invalidates consent and asks again. SEO Studio never transmits Blogger/WordPress tokens, private credentials, or background drafts. You can revoke AI consent anytime in Settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -84,18 +87,23 @@ fun AiConsentDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AiProviderSettingsSheet(
     currentMode: AiProviderMode,
     currentEndpointUrl: String,
     currentModelId: String,
+    consentGranted: Boolean = false,
+    onRevokeConsent: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (AiProviderMode, String, String) -> Unit
 ) {
     var mode by remember(currentMode) { mutableStateOf(currentMode) }
     var endpoint by remember(currentEndpointUrl) { mutableStateOf(currentEndpointUrl) }
     var model by remember(currentModelId) { mutableStateOf(currentModelId) }
+    var endpointError by remember { mutableStateOf<String?>(null) }
+    var modelError by remember { mutableStateOf<String?>(null) }
+    val catalog = AiModelCatalog.modelsFor(mode)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -126,11 +134,9 @@ fun AiProviderSettingsSheet(
                         selected = mode == option,
                         onClick = {
                             mode = option
-                            model = when (option) {
-                                AiProviderMode.FIREBASE_GEMINI -> "gemini-4-hydrogen"
-                                AiProviderMode.BACKEND_GEMINI -> "gemini-4-hydrogen"
-                                AiProviderMode.BACKEND_OPENAI -> "gpt-4o-mini"
-                            }
+                            model = AiModelCatalog.defaultModelFor(option)
+                            modelError = null
+                            endpointError = null
                         },
                         label = { Text(label) },
                         modifier = Modifier.fillMaxWidth()
@@ -141,25 +147,67 @@ fun AiProviderSettingsSheet(
             if (mode != AiProviderMode.FIREBASE_GEMINI) {
                 OutlinedTextField(
                     value = endpoint,
-                    onValueChange = { endpoint = it },
+                    onValueChange = {
+                        endpoint = it
+                        endpointError = null
+                    },
                     label = { Text("HTTPS Backend Proxy Endpoint URL") },
                     placeholder = { Text("https://api.yourdomain.com/v1/ai/generate") },
                     singleLine = true,
+                    isError = endpointError != null,
+                    supportingText = endpointError?.let { err -> { Text(err) } },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_backend_endpoint_input")
                 )
             }
 
+            Text(
+                text = "Supported Models for ${mode.displayName}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                catalog.forEach { spec ->
+                    FilterChip(
+                        selected = model.equals(spec.id, ignoreCase = true),
+                        onClick = {
+                            model = spec.id
+                            modelError = null
+                        },
+                        label = { Text(spec.displayName, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = model,
-                onValueChange = { model = it },
-                label = { Text("Model ID") },
+                onValueChange = {
+                    model = it
+                    modelError = null
+                },
+                label = { Text("Validated Model ID") },
                 singleLine = true,
+                isError = modelError != null,
+                supportingText = modelError?.let { err -> { Text(err) } },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ai_model_id_input")
             )
+
+            if (consentGranted) {
+                OutlinedButton(
+                    onClick = onRevokeConsent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_revoke_consent_btn")
+                ) {
+                    Text("Revoke Active AI Data Consent")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -169,7 +217,25 @@ fun AiProviderSettingsSheet(
                     Text("Cancel")
                 }
                 Button(
-                    onClick = { onSave(mode, endpoint, model) },
+                    onClick = {
+                        val validEndpoint = if (mode == AiProviderMode.FIREBASE_GEMINI) {
+                            endpoint.trim()
+                        } else {
+                            try {
+                                AiModelCatalog.validateHttpsBackendEndpoint(endpoint)
+                            } catch (e: AiProviderException) {
+                                endpointError = e.message
+                                return@Button
+                            }
+                        }
+                        val validModel = try {
+                            AiModelCatalog.validateModel(mode, model)
+                        } catch (e: AiProviderException) {
+                            modelError = e.message
+                            return@Button
+                        }
+                        onSave(mode, validEndpoint, validModel)
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("ai_provider_save_btn")

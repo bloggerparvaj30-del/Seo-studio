@@ -185,6 +185,16 @@ class ToolsAndBackupTest {
         val restoredCount = backupRepo.applyBackupImport(previewRes.first, overwriteExisting = false)
         assertEquals(1, restoredCount)
         assertNotNull(articleRepo.getArticleById("bk-1"))
+
+        val dirtyArticle = article.copy(
+            canonicalUrl = "javascript:alert(1)",
+            htmlContent = "<p>Hello</p><script>alert(2)</script><img src=\"https://ok.com/a.png\" onerror=\"alert(3)\" />"
+        )
+        val sanitizedExport = backupRepo.exportArticleAsHtmlDocument(dirtyArticle)
+        assertFalse(sanitizedExport.contains("javascript:", ignoreCase = true))
+        assertFalse(sanitizedExport.contains("<script", ignoreCase = true))
+        assertFalse(sanitizedExport.contains("onerror", ignoreCase = true))
+        assertTrue(sanitizedExport.contains("<p>Hello</p>"))
     }
 
     @Test

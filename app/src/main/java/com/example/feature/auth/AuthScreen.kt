@@ -324,7 +324,11 @@ fun AuthScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Offline-first Room editing • Zero AI • Cloud Firestore Backup",
+                            text = if (isBengaliUi) {
+                                "অফলাইন রুম এডিটিং • ঐচ্ছিক AI রাইটার • ক্লাউড ফায়ারস্টোর ব্যাকআপ"
+                            } else {
+                                "Offline-first Room editing • Optional AI Writer • Cloud Firestore Backup"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             textAlign = TextAlign.Center
                         )

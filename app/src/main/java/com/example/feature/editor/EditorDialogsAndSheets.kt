@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.ai.AiAssistantAction
+import com.example.domain.editor.RichTextHtmlConverter
 import com.example.ui.theme.SeoTheme
 
 @Composable
@@ -62,6 +63,7 @@ fun InsertLinkDialog(
     onApply: (String?) -> Unit
 ) {
     var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var urlError by remember(initialUrl) { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Insert Hyperlink") },
@@ -74,9 +76,14 @@ fun InsertLinkDialog(
                 )
                 OutlinedTextField(
                     value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("URL (https://... or /slug)") },
+                    onValueChange = {
+                        urlInput = it
+                        urlError = null
+                    },
+                    label = { Text("URL (https://, http://, mailto:, /slug, or #anchor)") },
                     singleLine = true,
+                    isError = urlError != null,
+                    supportingText = urlError?.let { err -> { Text(err) } },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("editor_link_url_input")
@@ -85,7 +92,19 @@ fun InsertLinkDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onApply(urlInput) },
+                onClick = {
+                    val trimmed = urlInput.trim()
+                    if (trimmed.isEmpty()) {
+                        onApply(null)
+                    } else {
+                        val safe = RichTextHtmlConverter.sanitizeHrefUrl(trimmed)
+                        if (safe == null) {
+                            urlError = "Enter a valid https://, http://, mailto:, /path, or #anchor URL."
+                        } else {
+                            onApply(safe)
+                        }
+                    }
+                },
                 modifier = Modifier.testTag("editor_link_apply_button")
             ) { Text("Apply") }
         },
@@ -112,10 +131,14 @@ fun InsertOrEditImageDialog(
     var imageUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
     var imageAlt by remember(initialAlt) { mutableStateOf(initialAlt) }
     var imageCaption by remember(initialCaption) { mutableStateOf(initialCaption) }
+    var imageError by remember(initialUrl) { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) imageUrl = uri.toString()
+        if (uri != null) {
+            imageUrl = uri.toString()
+            imageError = null
+        }
     }
 
     AlertDialog(
@@ -129,9 +152,14 @@ fun InsertOrEditImageDialog(
                 ) {
                     OutlinedTextField(
                         value = imageUrl,
-                        onValueChange = { imageUrl = it },
+                        onValueChange = {
+                            imageUrl = it
+                            imageError = null
+                        },
                         label = { Text("Image URL or URI") },
                         singleLine = true,
+                        isError = imageError != null,
+                        supportingText = imageError?.let { err -> { Text(err) } },
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = {
@@ -158,7 +186,14 @@ fun InsertOrEditImageDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (imageUrl.isNotBlank()) onConfirm(imageUrl.trim(), imageAlt.trim(), imageCaption.trim()) },
+                onClick = {
+                    val safeSrc = RichTextHtmlConverter.sanitizeImageSrc(imageUrl)
+                    if (safeSrc.isBlank()) {
+                        imageError = "Enter a valid https://, http://, content://, or /path image source."
+                    } else {
+                        onConfirm(safeSrc, imageAlt.trim(), imageCaption.trim())
+                    }
+                },
                 enabled = imageUrl.isNotBlank()
             ) { Text(if (isEdit) "Update" else "Insert") }
         },
@@ -332,13 +367,19 @@ fun InEditorAiAssistantSheet(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val serviceLabel = assistState.consentServiceName.ifBlank { providerLabel }
+                        val hostLine = assistState.consentDestinationHost.takeIf { it.isNotBlank() }
                         Text(
                             text = "AI Data Sharing Consent",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Only the selected text and brief article context will be sent to your configured AI provider ($providerLabel) when you run an AI action.",
+                            text = buildString {
+                                append("Only the ${if (hasSelectionRange) "selected text" else "focused block"} and brief article title/keyword context will be sent to $serviceLabel")
+                                if (hostLine != null) append(" (host: $hostLine)")
+                                append(" when you run an AI action. Changing provider or endpoint requires fresh consent, and you can revoke it anytime in Settings.")
+                            },
                             style = MaterialTheme.typography.bodySmall
                         )
                         Button(

@@ -2,6 +2,7 @@ package com.example.domain.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.core.preferences.AiProviderMode
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
@@ -32,9 +33,8 @@ class FirebaseAiProvider @Inject constructor(
 
     companion object {
         private const val TAG = "FirebaseAiProvider"
-        private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-        private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
-        private const val PRIMARY_TIMEOUT_MS = 25_000L
+        private const val FALLBACK_MODEL = AiModelCatalog.FIREBASE_FALLBACK_MODEL
+        private const val PRIMARY_TIMEOUT_MS = 28_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
 
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -75,15 +75,17 @@ class FirebaseAiProvider @Inject constructor(
         config: AiProviderConfig,
         onStreamProgress: (String) -> Unit
     ): AiGeneratedArticle {
+        val selectedPrimary = AiModelCatalog.validateModel(AiProviderMode.FIREBASE_GEMINI, config.modelId)
+        val primaryThinking = AiModelCatalog.thinkingLevelForFirebaseModel(selectedPrimary)
         ensureFirebaseInitialized()
+
         val systemText = promptBuilder.buildArticleSystemInstruction(request.language)
         val prompt = promptBuilder.buildStructuredArticlePrompt(request)
-        val selectedPrimary = normalizePrimaryModel(config.modelId)
 
         val primary by lazy {
             buildModel(
                 modelName = selectedPrimary,
-                level = thinkingLevelForModel(selectedPrimary),
+                level = primaryThinking,
                 systemInstructionText = systemText,
                 structured = true
             )
@@ -91,7 +93,7 @@ class FirebaseAiProvider @Inject constructor(
         val fallback by lazy {
             buildModel(
                 modelName = FALLBACK_MODEL,
-                level = ThinkingLevel.MINIMAL,
+                level = AiModelCatalog.thinkingLevelForFirebaseModel(FALLBACK_MODEL),
                 systemInstructionText = systemText,
                 structured = true
             )
@@ -101,10 +103,12 @@ class FirebaseAiProvider @Inject constructor(
             primary = primary,
             primaryName = selectedPrimary,
             fallback = fallback,
-            fallbackName = FALLBACK_MODEL
+            fallbackName = FALLBACK_MODEL,
+            allowFallback = selectedPrimary != FALLBACK_MODEL
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
+                currentCoroutineContext().ensureActive()
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
@@ -118,7 +122,8 @@ class FirebaseAiProvider @Inject constructor(
             rawJsonOrText = rawJson,
             fallbackTopic = request.topic,
             fallbackKeyword = request.primaryKeyword,
-            modelUsed = modelUsed
+            modelUsed = modelUsed,
+            requestedWordCount = request.targetWordCount
         )
     }
 
@@ -130,13 +135,14 @@ class FirebaseAiProvider @Inject constructor(
         config: AiProviderConfig,
         onStreamProgress: (String) -> Unit
     ): String {
+        val selectedPrimary = AiModelCatalog.validateModel(AiProviderMode.FIREBASE_GEMINI, config.modelId)
+        val primaryThinking = AiModelCatalog.thinkingLevelForFirebaseModel(selectedPrimary)
         ensureFirebaseInitialized()
-        val selectedPrimary = normalizePrimaryModel(config.modelId)
 
         val primary by lazy {
             buildModel(
                 modelName = selectedPrimary,
-                level = thinkingLevelForModel(selectedPrimary),
+                level = primaryThinking,
                 systemInstructionText = systemInstruction,
                 structured = false
             )
@@ -144,7 +150,7 @@ class FirebaseAiProvider @Inject constructor(
         val fallback by lazy {
             buildModel(
                 modelName = FALLBACK_MODEL,
-                level = ThinkingLevel.MINIMAL,
+                level = AiModelCatalog.thinkingLevelForFirebaseModel(FALLBACK_MODEL),
                 systemInstructionText = systemInstruction,
                 structured = false
             )
@@ -154,10 +160,12 @@ class FirebaseAiProvider @Inject constructor(
             primary = primary,
             primaryName = selectedPrimary,
             fallback = fallback,
-            fallbackName = FALLBACK_MODEL
+            fallbackName = FALLBACK_MODEL,
+            allowFallback = selectedPrimary != FALLBACK_MODEL
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
+                currentCoroutineContext().ensureActive()
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
@@ -180,19 +188,6 @@ class FirebaseAiProvider @Inject constructor(
                 "Firebase AI Logic is not initialized on this build. Check google-services.json or configure your secure backend endpoint in AI Settings."
             )
         }
-    }
-
-    private fun normalizePrimaryModel(configured: String): String {
-        val clean = configured.trim()
-        return when (clean) {
-            PRIMARY_MODEL, FALLBACK_MODEL, "gemini-3.8-flash", "gemini-4-argon" -> clean
-            else -> PRIMARY_MODEL
-        }
-    }
-
-    private fun thinkingLevelForModel(modelName: String): ThinkingLevel = when (modelName) {
-        FALLBACK_MODEL -> ThinkingLevel.MINIMAL
-        else -> ThinkingLevel.LOW
     }
 
     private fun buildModel(
@@ -237,6 +232,7 @@ class FirebaseAiProvider @Inject constructor(
         primaryName: String,
         fallback: GenerativeModel,
         fallbackName: String,
+        allowFallback: Boolean,
         block: suspend (GenerativeModel) -> String
     ): Pair<String, String> {
         try {
@@ -244,11 +240,14 @@ class FirebaseAiProvider @Inject constructor(
             return result to primaryName
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
+            if (!allowFallback) {
+                throw AiProviderException.Timeout("AI generation timed out. Please retry.", e)
+            }
             Log.w(TAG, "Primary model $primaryName timed out; falling back to $fallbackName", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
+            if (!allowFallback || !isTransientAiFailure(e)) {
                 throw mapFirebaseException(e)
             }
             Log.w(TAG, "Primary model $primaryName failed transiently; falling back to $fallbackName", e)
@@ -258,6 +257,7 @@ class FirebaseAiProvider @Inject constructor(
             val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
             fallbackResult to fallbackName
         } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
             Log.e(TAG, "Fallback model $fallbackName timed out", e)
             throw AiProviderException.Timeout("AI generation timed out. Please retry.", e)
         } catch (e: CancellationException) {

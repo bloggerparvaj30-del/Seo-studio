@@ -11,6 +11,8 @@ import com.example.core.preferences.UserPreferencesRepository
 import com.example.data.repository.ArticleRepository
 import com.example.domain.ai.AiAssistRequest
 import com.example.domain.ai.AiAssistantAction
+import com.example.domain.ai.AiDestinationConsent
+import com.example.domain.ai.AiModelCatalog
 import com.example.domain.ai.AiProviderConfig
 import com.example.domain.ai.AiProviderException
 import com.example.domain.ai.AiWritingAssistant
@@ -46,10 +48,14 @@ data class AiAssistUiState(
     val targetBlockId: String = "",
     val targetRange: TextRange = TextRange.Zero,
     val originalText: String = "",
+    val targetBlockTextSnapshot: String = "",
+    val contentRevision: Long = 0L,
     val streamingPreview: String = "",
     val generatedResult: String? = null,
     val errorMessage: String? = null,
-    val requiresConsent: Boolean = false
+    val requiresConsent: Boolean = false,
+    val consentDestinationHost: String = "",
+    val consentServiceName: String = ""
 )
 
 data class EditorUiState(
@@ -74,7 +80,11 @@ data class EditorUiState(
     val statusMessage: String? = null,
     val aiAssist: AiAssistUiState = AiAssistUiState(),
     val aiConsentGranted: Boolean = false,
-    val aiProviderMode: AiProviderMode = AiProviderMode.FIREBASE_GEMINI
+    val aiConsentDestinationKey: String = "",
+    val aiProviderMode: AiProviderMode = AiProviderMode.FIREBASE_GEMINI,
+    val aiBackendEndpointUrl: String = "",
+    val aiModelId: String = "",
+    val contentRevision: Long = 0L
 ) {
     val focusedSelection: TextRange
         get() = blockSelections[focusedBlockId] ?: TextRange.Zero
@@ -140,8 +150,11 @@ class EditorViewModel @Inject constructor(
                     hasPreservedRawHtmlWarning = preserved,
                     liveSeoReport = report,
                     lastSavedTimestamp = if (loaded != null) loaded.updatedAt else null,
-                    aiConsentGranted = prefs.aiConsentGranted,
-                    aiProviderMode = prefs.aiProviderMode
+                    aiConsentGranted = prefs.hasValidAiConsentForActiveDestination,
+                    aiConsentDestinationKey = prefs.aiConsentDestinationKey,
+                    aiProviderMode = prefs.aiProviderMode,
+                    aiBackendEndpointUrl = prefs.aiBackendEndpointUrl,
+                    aiModelId = prefs.aiModelId
                 )
             }
         }
@@ -151,8 +164,11 @@ class EditorViewModel @Inject constructor(
             preferencesRepository.preferences.collect { prefs ->
                 _uiState.update {
                     it.copy(
-                        aiConsentGranted = prefs.aiConsentGranted,
-                        aiProviderMode = prefs.aiProviderMode
+                        aiConsentGranted = prefs.hasValidAiConsentForActiveDestination,
+                        aiConsentDestinationKey = prefs.aiConsentDestinationKey,
+                        aiProviderMode = prefs.aiProviderMode,
+                        aiBackendEndpointUrl = prefs.aiBackendEndpointUrl,
+                        aiModelId = prefs.aiModelId
                     )
                 }
             }
@@ -291,26 +307,31 @@ class EditorViewModel @Inject constructor(
             val headText = newText.substring(0, nlIndex)
             val tailText = newText.substring(nlIndex + 1)
 
+            val fullSpans = RichTextHtmlConverter.normalizedSpansForBlock(targetBlock)
+            val headSpans = RichTextHtmlConverter.normalizeSpans(fullSpans, headText.length)
+            val shiftedTailRaw = fullSpans.mapNotNull { span ->
+                val s = span.start - nlIndex
+                val e = span.end - nlIndex
+                if (e > 0 && s < tailText.length) {
+                    span.copy(start = s.coerceIn(0, tailText.length), end = e.coerceIn(0, tailText.length))
+                } else null
+            }
+            val tailSpans = RichTextHtmlConverter.normalizeSpans(shiftedTailRaw, tailText.length)
+
             when (targetBlock.type) {
                 BlockType.H1, BlockType.H2, BlockType.H3, BlockType.BLOCKQUOTE -> {
-                    val headSpans = RichTextHtmlConverter.normalizeSpans(targetBlock.inlineSpans, headText.length)
-                    val tailSpans = targetBlock.inlineSpans.mapNotNull { span ->
-                        val s = span.start - (nlIndex + 1)
-                        val e = span.end - (nlIndex + 1)
-                        if (e > 0 && s < tailText.length) {
-                            span.copy(start = s.coerceIn(0, tailText.length), end = e.coerceIn(0, tailText.length))
-                        } else null
-                    }
                     val mutable = currentBlocks.toMutableList()
                     mutable[targetIndex] = targetBlock.copy(
                         text = headText,
+                        style = RichTextHtmlConverter.blockStyleSummary(headSpans, headText.length),
                         inlineSpans = headSpans,
                         preservedInnerHtml = ""
                     )
                     val nextParagraph = RichBlock(
                         type = BlockType.PARAGRAPH,
                         text = tailText,
-                        inlineSpans = RichTextHtmlConverter.normalizeSpans(tailSpans, tailText.length)
+                        style = RichTextHtmlConverter.blockStyleSummary(tailSpans, tailText.length),
+                        inlineSpans = tailSpans
                     )
                     mutable.add(targetIndex + 1, nextParagraph)
                     val nextSelections = _uiState.value.blockSelections.toMutableMap().apply {
@@ -328,10 +349,12 @@ class EditorViewModel @Inject constructor(
                 }
                 BlockType.UNORDERED_LIST_ITEM, BlockType.ORDERED_LIST_ITEM -> {
                     val mutable = currentBlocks.toMutableList()
+                    pendingTypingStyle = null
                     if (headText.isBlank() && tailText.isBlank()) {
                         mutable[targetIndex] = targetBlock.copy(
                             type = BlockType.PARAGRAPH,
                             text = "",
+                            style = InlineStyleSpan(),
                             inlineSpans = emptyList(),
                             listNestLevel = 0,
                             preservedInnerHtml = ""
@@ -344,15 +367,17 @@ class EditorViewModel @Inject constructor(
                             updatedSelections = nextSel
                         )
                     } else {
-                        val headSpans = RichTextHtmlConverter.normalizeSpans(targetBlock.inlineSpans, headText.length)
                         mutable[targetIndex] = targetBlock.copy(
                             text = headText,
+                            style = RichTextHtmlConverter.blockStyleSummary(headSpans, headText.length),
                             inlineSpans = headSpans,
                             preservedInnerHtml = ""
                         )
                         val nextItem = RichBlock(
                             type = targetBlock.type,
                             text = tailText,
+                            style = RichTextHtmlConverter.blockStyleSummary(tailSpans, tailText.length),
+                            inlineSpans = tailSpans,
                             listNestLevel = targetBlock.listNestLevel
                         )
                         mutable.add(targetIndex + 1, nextItem)
@@ -517,22 +542,30 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    fun setLinkOnFocusedBlock(url: String?) {
+    fun setLinkOnFocusedBlock(url: String?): Boolean {
         val targetId = _uiState.value.focusedBlockId
-        if (targetId.isBlank()) return
-        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return
+        if (targetId.isBlank()) return false
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return false
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isNotEmpty() && RichTextHtmlConverter.sanitizeHrefUrl(trimmed) == null) {
+            _uiState.update {
+                it.copy(statusMessage = "Rejected unsafe link URL. Use https://, http://, mailto:, /path, or #anchor.")
+            }
+            return false
+        }
         val selection = _uiState.value.blockSelections[targetId] ?: TextRange(0, block.text.length)
         val start = minOf(selection.start, selection.end).coerceIn(0, block.text.length)
         val end = maxOf(selection.start, selection.end).coerceIn(0, block.text.length)
 
         pushUndoSnapshot()
         val updatedBlock = if (end > start) {
-            RichTextHtmlConverter.applyLinkInRange(block, start, end, url)
+            RichTextHtmlConverter.applyLinkInRange(block, start, end, trimmed.ifBlank { null })
         } else {
-            RichTextHtmlConverter.applyLinkInRange(block, 0, block.text.length, url)
+            RichTextHtmlConverter.applyLinkInRange(block, 0, block.text.length, trimmed.ifBlank { null })
         }
         val updatedBlocks = _uiState.value.richBlocks.map { if (it.id == targetId) updatedBlock else it }
         applyRichBlocks(updatedBlocks)
+        return true
     }
 
     fun clearFormattingOnSelection() {
@@ -746,11 +779,14 @@ class EditorViewModel @Inject constructor(
     // In-Editor Contextual AI Writing Assistant
     fun grantAiConsentAndRetry() {
         viewModelScope.launch {
-            preferencesRepository.setAiConsentGranted(true)
+            val prefs = preferencesRepository.preferences.first()
+            val expectedDest = AiDestinationConsent.signatureFor(prefs.aiProviderMode, prefs.aiBackendEndpointUrl)
+            preferencesRepository.grantAiConsentForCurrentDestination()
             val pending = _uiState.value.aiAssist
             _uiState.update {
                 it.copy(
                     aiConsentGranted = true,
+                    aiConsentDestinationKey = expectedDest,
                     aiAssist = it.aiAssist.copy(requiresConsent = false, errorMessage = null)
                 )
             }
@@ -782,6 +818,12 @@ class EditorViewModel @Inject constructor(
             .filter { it.text.isNotBlank() && it.id != focusedBlock.id }
             .take(3)
             .joinToString("\n") { it.text }
+        val destinationHost = AiModelCatalog.extractHostOrEmpty(state.aiBackendEndpointUrl)
+        val serviceName = when (state.aiProviderMode) {
+            AiProviderMode.FIREBASE_GEMINI -> "Firebase AI Logic (Gemini)"
+            AiProviderMode.BACKEND_GEMINI -> "Configured AI Backend Proxy (Gemini)"
+            AiProviderMode.BACKEND_OPENAI -> "Configured AI Backend Proxy (OpenAI)"
+        }
 
         if (!state.aiConsentGranted) {
             _uiState.update {
@@ -791,7 +833,11 @@ class EditorViewModel @Inject constructor(
                         targetBlockId = focusedBlock.id,
                         targetRange = if (hasRange) TextRange(start, end) else TextRange(0, focusedBlock.text.length),
                         originalText = targetText,
-                        requiresConsent = true
+                        targetBlockTextSnapshot = focusedBlock.text,
+                        contentRevision = state.contentRevision,
+                        requiresConsent = true,
+                        consentDestinationHost = destinationHost,
+                        consentServiceName = serviceName
                     )
                 )
             }
@@ -799,29 +845,34 @@ class EditorViewModel @Inject constructor(
         }
 
         aiAssistJob?.cancel()
-        aiAssistJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    aiAssist = AiAssistUiState(
-                        isLoading = true,
-                        selectedAction = action,
-                        targetBlockId = focusedBlock.id,
-                        targetRange = if (hasRange) TextRange(start, end) else TextRange(0, focusedBlock.text.length),
-                        originalText = targetText,
-                        streamingPreview = "",
-                        generatedResult = null,
-                        errorMessage = null,
-                        requiresConsent = false
-                    )
+        _uiState.update {
+            it.copy(
+                aiAssist = AiAssistUiState(
+                    isLoading = true,
+                    selectedAction = action,
+                    targetBlockId = focusedBlock.id,
+                    targetRange = if (hasRange) TextRange(start, end) else TextRange(0, focusedBlock.text.length),
+                    originalText = targetText,
+                    targetBlockTextSnapshot = focusedBlock.text,
+                    contentRevision = state.contentRevision,
+                    streamingPreview = "",
+                    generatedResult = null,
+                    errorMessage = null,
+                    requiresConsent = false,
+                    consentDestinationHost = destinationHost,
+                    consentServiceName = serviceName
                 )
-            }
+            )
+        }
+        aiAssistJob = viewModelScope.launch {
             try {
                 val prefs = preferencesRepository.preferences.first()
                 val config = AiProviderConfig(
                     mode = prefs.aiProviderMode,
                     backendEndpointUrl = prefs.aiBackendEndpointUrl,
                     modelId = prefs.aiModelId,
-                    consentGranted = prefs.aiConsentGranted
+                    consentGranted = prefs.hasValidAiConsentForActiveDestination,
+                    consentedDestinationKey = prefs.aiConsentDestinationKey
                 )
                 val result = aiWritingAssistant.transformSelection(
                     request = AiAssistRequest(
@@ -880,26 +931,48 @@ class EditorViewModel @Inject constructor(
         _uiState.update { it.copy(aiAssist = AiAssistUiState()) }
     }
 
-    fun applyAiAssistantReplaceSelection() {
-        val assist = _uiState.value.aiAssist
-        val replacement = assist.generatedResult ?: return
-        val block = _uiState.value.richBlocks.firstOrNull { it.id == assist.targetBlockId } ?: return
-        val start = assist.targetRange.start.coerceIn(0, block.text.length)
-        val end = assist.targetRange.end.coerceIn(start, block.text.length)
+    fun applyAiAssistantReplaceSelection(): Boolean {
+        val currentState = _uiState.value
+        val assist = currentState.aiAssist
+        val replacement = assist.generatedResult ?: return false
+        val block = currentState.richBlocks.firstOrNull { it.id == assist.targetBlockId }
+        val start = assist.targetRange.start
+        val end = assist.targetRange.end
+        val isStale = block == null ||
+            currentState.contentRevision != assist.contentRevision ||
+            block.text != assist.targetBlockTextSnapshot ||
+            start < 0 ||
+            end < start ||
+            end > block.text.length ||
+            block.text.substring(start, end) != assist.originalText
+
+        if (isStale) {
+            _uiState.update {
+                it.copy(
+                    aiAssist = it.aiAssist.copy(
+                        errorMessage = "Selection changed while AI was generating. Your draft was left untouched — review/copy the suggestion or reselect and retry."
+                    )
+                )
+            }
+            return false
+        }
+
+        val targetBlock = block
         val updatedText = buildString {
-            append(block.text.substring(0, start))
+            append(targetBlock.text.substring(0, start))
             append(replacement)
-            append(block.text.substring(end))
+            append(targetBlock.text.substring(end))
         }
         val nextCursor = (start + replacement.length).coerceIn(0, updatedText.length)
         pendingTypingStyle = null
-        updateBlockText(block.id, updatedText, TextRange(nextCursor))
+        updateBlockText(targetBlock.id, updatedText, TextRange(nextCursor))
         _uiState.update {
             it.copy(
                 aiAssist = AiAssistUiState(),
                 statusMessage = "AI suggestion applied to selection."
             )
         }
+        return true
     }
 
     fun applyAiAssistantInsertBelow() {
@@ -1047,7 +1120,8 @@ class EditorViewModel @Inject constructor(
                 ),
                 liveSeoReport = report,
                 canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty()
+                canRedo = redoStack.isNotEmpty(),
+                contentRevision = it.contentRevision + 1
             )
         }
         scheduleAutoSave()
@@ -1092,7 +1166,8 @@ class EditorViewModel @Inject constructor(
                 ),
                 liveSeoReport = report,
                 canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty()
+                canRedo = redoStack.isNotEmpty(),
+                contentRevision = it.contentRevision + 1
             )
         }
         scheduleAutoSave()
@@ -1116,7 +1191,8 @@ class EditorViewModel @Inject constructor(
                 ),
                 liveSeoReport = report,
                 canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty()
+                canRedo = redoStack.isNotEmpty(),
+                contentRevision = it.contentRevision + 1
             )
         }
         scheduleAutoSave()

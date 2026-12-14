@@ -65,6 +65,7 @@ import com.example.domain.ai.AiLanguage
 import com.example.domain.ai.AiTone
 import com.example.domain.ai.AiWordCountPreset
 import com.example.domain.ai.AiWritingStyle
+import com.example.domain.ai.WordCountCompletionStatus
 import com.example.feature.editor.NativeHtmlPreview
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SeoTheme
@@ -393,6 +394,7 @@ fun AiWriterScreen(
                         )
                         val refActions = listOf(
                             AiGenerationAction.REGENERATE_ARTICLE,
+                            AiGenerationAction.EXPAND_ARTICLE,
                             AiGenerationAction.CONTINUE_WRITING,
                             AiGenerationAction.EXPAND_SECTION,
                             AiGenerationAction.SHORTEN_SECTION,
@@ -479,6 +481,66 @@ fun AiWriterScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+
+                            state.wordCountValidation?.let { wc ->
+                                val statusColor = when (wc.status) {
+                                    WordCountCompletionStatus.MATCHED,
+                                    WordCountCompletionStatus.LONGER -> semantic.pass
+                                    WordCountCompletionStatus.SLIGHTLY_SHORT -> semantic.warning
+                                    WordCountCompletionStatus.TOO_SHORT -> semantic.error
+                                }
+                                val statusContainer = when (wc.status) {
+                                    WordCountCompletionStatus.MATCHED,
+                                    WordCountCompletionStatus.LONGER -> semantic.passContainer
+                                    WordCountCompletionStatus.SLIGHTLY_SHORT -> semantic.warningContainer
+                                    WordCountCompletionStatus.TOO_SHORT -> semantic.errorContainer
+                                }
+                                val statusText = when (wc.status) {
+                                    WordCountCompletionStatus.MATCHED -> "Word target matched"
+                                    WordCountCompletionStatus.SLIGHTLY_SHORT -> "Slightly below target"
+                                    WordCountCompletionStatus.TOO_SHORT -> "Below target word count"
+                                    WordCountCompletionStatus.LONGER -> "Longer than target"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = statusContainer,
+                                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("ai_writer_word_count_validation")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = statusText,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusColor
+                                            )
+                                            val sign = if (wc.deltaWords >= 0) "+${wc.deltaWords}" else "${wc.deltaWords}"
+                                            Text(
+                                                text = "Requested ${wc.requestedWords} • Actual ${wc.actualWords} ($sign words)",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        if (wc.canOfferExpand) {
+                                            OutlinedButton(
+                                                onClick = { viewModel.runAction(AiGenerationAction.EXPAND_ARTICLE) },
+                                                enabled = !state.isGenerating,
+                                                modifier = Modifier.testTag("ai_writer_expand_target_btn")
+                                            ) {
+                                                Text("Expand")
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
@@ -599,6 +661,7 @@ fun AiWriterScreen(
     if (state.showConsentDialog) {
         AiConsentDialog(
             providerMode = state.providerMode,
+            backendEndpointUrl = state.backendEndpointUrl,
             onAccept = viewModel::grantConsentAndRunPending,
             onDismiss = viewModel::dismissConsentDialog
         )
@@ -609,6 +672,8 @@ fun AiWriterScreen(
             currentMode = state.providerMode,
             currentEndpointUrl = state.backendEndpointUrl,
             currentModelId = state.modelId,
+            consentGranted = state.consentGranted,
+            onRevokeConsent = viewModel::revokeAiConsent,
             onDismiss = viewModel::dismissProviderSettings,
             onSave = viewModel::saveProviderSettings
         )

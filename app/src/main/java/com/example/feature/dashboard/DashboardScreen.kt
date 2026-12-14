@@ -506,7 +506,11 @@ fun DashboardScreen(
 
         item {
             Text(
-                text = "Note: SEO Studio computes deterministic editorial readiness scores locally without AI. Scores are not official Google ranking signals.",
+                text = if (bn) {
+                    "নোট: ১৬-পয়েন্ট এসইও স্কোর স্থানীয়ভাবে অফলাইনে গণনা করা হয়; ঐচ্ছিক AI রাইটার/অ্যাসিস্ট্যান্ট কেবল আপনার সম্মতিতে চলে। এগুলো গুগলের অফিসিয়াল র‍্যাঙ্কিং সিগন্যাল নয়।"
+                } else {
+                    "Note: 16-point deterministic SEO scoring runs locally & offline; optional AI Writer & Assistant runs only on your explicit action with consent. Scores are not official Google ranking signals."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)

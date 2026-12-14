@@ -42,12 +42,15 @@ class AiArticleGenerator @Inject constructor(
             mode = prefs.aiProviderMode,
             backendEndpointUrl = prefs.aiBackendEndpointUrl,
             modelId = prefs.aiModelId,
-            consentGranted = prefs.aiConsentGranted
+            consentGranted = prefs.aiConsentGranted,
+            consentedDestinationKey = prefs.aiConsentDestinationKey
         )
-        if (!config.consentGranted) {
-            throw AiProviderException.ConsentRequired()
+        if (!config.hasValidConsentForDestination()) {
+            throw AiProviderException.ConsentRequired(
+                "Consent is required for ${AiDestinationConsent.destinationServiceName(config.mode)} before generating articles."
+            )
         }
-        if (request.topic.isBlank()) {
+        if (request.topic.isBlank() && request.existingHtml.isBlank()) {
             throw AiProviderException.InvalidResponse("Please enter an article topic before generating.")
         }
 
@@ -70,14 +73,17 @@ class AiArticleGenerator @Inject constructor(
             plainTextContent = generated.plainText
         )
         val seoReport = seoAnalyzerEngine.analyze(previewArticle, prefs.scoringConfig)
-        val enriched = generated.copy(seoReport = seoReport)
+        val enriched = generated.copy(
+            seoReport = seoReport,
+            requestedWordCount = request.targetWordCount
+        )
 
         val secJson = JSONArray(enriched.secondaryKeywords).toString()
         aiHistoryDao.insertHistory(
             AiGenerationHistoryEntity(
                 id = UuidUtils.newId(),
                 articleId = targetArticleId,
-                topic = request.topic.trim(),
+                topic = request.topic.trim().ifBlank { enriched.title },
                 focusKeyword = request.primaryKeyword.trim(),
                 secondaryKeywordsJson = secJson,
                 language = request.language.code,
@@ -112,10 +118,13 @@ class AiArticleGenerator @Inject constructor(
             mode = prefs.aiProviderMode,
             backendEndpointUrl = prefs.aiBackendEndpointUrl,
             modelId = prefs.aiModelId,
-            consentGranted = prefs.aiConsentGranted
+            consentGranted = prefs.aiConsentGranted,
+            consentedDestinationKey = prefs.aiConsentDestinationKey
         )
-        if (!config.consentGranted) {
-            throw AiProviderException.ConsentRequired()
+        if (!config.hasValidConsentForDestination()) {
+            throw AiProviderException.ConsentRequired(
+                "Consent is required for ${AiDestinationConsent.destinationServiceName(config.mode)} before running AI generation."
+            )
         }
 
         val provider = selectProvider(config.mode)

@@ -209,7 +209,7 @@ object RichTextHtmlConverter {
         selectionEnd: Int,
         url: String?
     ): RichBlock {
-        val cleanUrl = url?.trim()?.ifBlank { null }
+        val cleanUrl = sanitizeHrefUrl(url)
         val len = block.text.length
         val start = minOf(selectionStart, selectionEnd).coerceIn(0, len)
         val end = maxOf(selectionStart, selectionEnd).coerceIn(0, len)
@@ -409,10 +409,10 @@ object RichTextHtmlConverter {
         return normalizeSpans(rebuilt, textLength)
     }
 
-    private fun blockStyleSummary(
+    fun blockStyleSummary(
         spans: List<TextSpanRange>,
         textLength: Int,
-        fallback: InlineStyleSpan
+        fallback: InlineStyleSpan = InlineStyleSpan()
     ): InlineStyleSpan {
         if (textLength <= 0 || spans.isEmpty()) return InlineStyleSpan()
         if (spans.size == 1 && spans.first().start == 0 && spans.first().end == textLength) {
@@ -447,7 +447,7 @@ object RichTextHtmlConverter {
                 BlockType.BLOCKQUOTE -> sb.appendLine("<blockquote${alignmentAttr(block.alignment)}><p>${formatInline(block)}</p></blockquote>")
                 BlockType.DIVIDER -> sb.appendLine("<hr />")
                 BlockType.IMAGE -> {
-                    val safeSrc = escapeAttr(block.imageUrl)
+                    val safeSrc = escapeAttr(sanitizeImageSrc(block.imageUrl))
                     val safeAlt = escapeAttr(block.imageAlt)
                     val captionHtml = if (block.imageCaption.isNotBlank()) {
                         "<figcaption>${escapeHtml(block.imageCaption)}</figcaption>"
@@ -467,8 +467,9 @@ object RichTextHtmlConverter {
                     sb.appendLine("</table>")
                 }
                 BlockType.RAW_HTML_PRESERVED -> {
-                    if (block.rawHtml.isNotBlank()) {
-                        sb.appendLine(block.rawHtml.trim())
+                    val safeRaw = sanitizeForSafePreview(block.rawHtml).trim()
+                    if (safeRaw.isNotBlank()) {
+                        sb.appendLine(safeRaw)
                     }
                 }
                 BlockType.PARAGRAPH -> {
@@ -529,7 +530,7 @@ object RichTextHtmlConverter {
 
     private fun formatInline(block: RichBlock): String {
         if (block.preservedInnerHtml.isNotBlank() && block.preservedInnerHtmlPlainMatches(block.text)) {
-            return block.preservedInnerHtml
+            return sanitizeForSafePreview(block.preservedInnerHtml)
         }
         val text = block.text
         if (text.isEmpty()) return ""
@@ -547,8 +548,9 @@ object RichTextHtmlConverter {
             if (span.italic) segment = "<em>$segment</em>"
             if (span.underline) segment = "<u>$segment</u>"
             if (span.strikethrough) segment = "<s>$segment</s>"
-            if (!span.linkUrl.isNullOrBlank()) {
-                segment = """<a href="${escapeAttr(span.linkUrl)}">$segment</a>"""
+            val safeHref = sanitizeHrefUrl(span.linkUrl)
+            if (!safeHref.isNullOrBlank()) {
+                segment = """<a href="${escapeAttr(safeHref)}">$segment</a>"""
             }
             sb.append(segment)
             cursor = span.end
@@ -591,7 +593,7 @@ object RichTextHtmlConverter {
                                 blocks.add(
                                     RichBlock(
                                         type = BlockType.IMAGE,
-                                        imageUrl = img.attr("src"),
+                                        imageUrl = sanitizeImageSrc(img.attr("src")),
                                         imageAlt = img.attr("alt")
                                     )
                                 )
@@ -608,22 +610,28 @@ object RichTextHtmlConverter {
                         "ul" -> {
                             val parsedAny = parseListElement(node, BlockType.UNORDERED_LIST_ITEM, nestLevel = 0, out = blocks)
                             if (!parsedAny) {
-                                hadUnsupportedPreserved = true
-                                blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = node.outerHtml()))
+                                val safeHtml = sanitizeForSafePreview(node.outerHtml())
+                                if (safeHtml.isNotBlank()) {
+                                    hadUnsupportedPreserved = true
+                                    blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = safeHtml))
+                                }
                             }
                         }
                         "ol" -> {
                             val parsedAny = parseListElement(node, BlockType.ORDERED_LIST_ITEM, nestLevel = 0, out = blocks)
                             if (!parsedAny) {
-                                hadUnsupportedPreserved = true
-                                blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = node.outerHtml()))
+                                val safeHtml = sanitizeForSafePreview(node.outerHtml())
+                                if (safeHtml.isNotBlank()) {
+                                    hadUnsupportedPreserved = true
+                                    blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = safeHtml))
+                                }
                             }
                         }
                         "hr" -> blocks.add(RichBlock(type = BlockType.DIVIDER))
                         "img" -> blocks.add(
                             RichBlock(
                                 type = BlockType.IMAGE,
-                                imageUrl = node.attr("src"),
+                                imageUrl = sanitizeImageSrc(node.attr("src")),
                                 imageAlt = node.attr("alt")
                             )
                         )
@@ -634,14 +642,17 @@ object RichTextHtmlConverter {
                                 blocks.add(
                                     RichBlock(
                                         type = BlockType.IMAGE,
-                                        imageUrl = img.attr("src"),
+                                        imageUrl = sanitizeImageSrc(img.attr("src")),
                                         imageAlt = img.attr("alt"),
                                         imageCaption = caption
                                     )
                                 )
                             } else {
-                                hadUnsupportedPreserved = true
-                                blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = node.outerHtml()))
+                                val safeHtml = sanitizeForSafePreview(node.outerHtml())
+                                if (safeHtml.isNotBlank()) {
+                                    hadUnsupportedPreserved = true
+                                    blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = safeHtml))
+                                }
                             }
                         }
                         "table" -> {
@@ -651,18 +662,24 @@ object RichTextHtmlConverter {
                             if (rows.isNotEmpty()) {
                                 blocks.add(RichBlock(type = BlockType.TABLE, tableRows = rows))
                             } else {
-                                hadUnsupportedPreserved = true
-                                blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = node.outerHtml()))
+                                val safeHtml = sanitizeForSafePreview(node.outerHtml())
+                                if (safeHtml.isNotBlank()) {
+                                    hadUnsupportedPreserved = true
+                                    blocks.add(RichBlock(type = BlockType.RAW_HTML_PRESERVED, rawHtml = safeHtml))
+                                }
                             }
                         }
                         else -> {
-                            hadUnsupportedPreserved = true
-                            blocks.add(
-                                RichBlock(
-                                    type = BlockType.RAW_HTML_PRESERVED,
-                                    rawHtml = node.outerHtml()
+                            val safeHtml = sanitizeForSafePreview(node.outerHtml())
+                            if (safeHtml.isNotBlank()) {
+                                hadUnsupportedPreserved = true
+                                blocks.add(
+                                    RichBlock(
+                                        type = BlockType.RAW_HTML_PRESERVED,
+                                        rawHtml = safeHtml
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -752,7 +769,10 @@ object RichTextHtmlConverter {
                         "em", "i" -> activeStyle.copy(italic = true)
                         "u" -> activeStyle.copy(underline = true)
                         "s", "del", "strike" -> activeStyle.copy(strikethrough = true)
-                        "a" -> activeStyle.copy(linkUrl = node.attr("href").ifBlank { activeStyle.linkUrl })
+                        "a" -> {
+                            val safeHref = sanitizeHrefUrl(node.attr("href"))
+                            activeStyle.copy(linkUrl = safeHref ?: activeStyle.linkUrl)
+                        }
                         else -> activeStyle
                     }
                     for (child in node.childNodes()) {
@@ -773,13 +793,17 @@ object RichTextHtmlConverter {
             child.tagName().lowercase() !in setOf("strong", "b", "em", "i", "u", "s", "del", "strike", "a", "br")
         }
 
+        val sanitizedInner = if (hasUnsupportedInlineChildren && innerHtml.isNotBlank()) {
+            sanitizeForSafePreview(innerHtml)
+        } else ""
+
         return RichBlock(
             type = type,
             text = finalText,
             style = summary,
             inlineSpans = normalized,
             alignment = parseAlignment(el),
-            preservedInnerHtml = if (hasUnsupportedInlineChildren && innerHtml.isNotBlank()) innerHtml else ""
+            preservedInnerHtml = sanitizedInner
         )
     }
 
@@ -848,9 +872,53 @@ object RichTextHtmlConverter {
         )
     }
 
+    fun sanitizeHrefUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val compact = trimmed.filterNot { it.isWhitespace() || it.isISOControl() }.lowercase()
+        if (compact.startsWith("javascript:") ||
+            compact.startsWith("data:") ||
+            compact.startsWith("vbscript:") ||
+            compact.startsWith("file:")
+        ) {
+            return null
+        }
+        return when {
+            compact.startsWith("https://") ||
+                compact.startsWith("http://") ||
+                compact.startsWith("mailto:") ||
+                trimmed.startsWith("/") ||
+                trimmed.startsWith("#") -> trimmed
+            else -> null
+        }
+    }
+
+    fun sanitizeImageSrc(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val compact = trimmed.filterNot { it.isWhitespace() || it.isISOControl() }.lowercase()
+        if (compact.startsWith("javascript:") || compact.startsWith("vbscript:")) {
+            return ""
+        }
+        if (compact.startsWith("data:")) {
+            val safeDataImage = Regex("^data:image/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=]+$")
+            return if (safeDataImage.matches(compact)) trimmed else ""
+        }
+        return when {
+            compact.startsWith("https://") ||
+                compact.startsWith("http://") ||
+                compact.startsWith("content://") ||
+                compact.startsWith("file://") ||
+                trimmed.startsWith("/") -> trimmed
+            else -> ""
+        }
+    }
+
     fun sanitizeForSafePreview(html: String): String {
+        if (html.isBlank()) return ""
         val safelist = Safelist.relaxed()
             .addTags("figure", "figcaption", "s", "del", "hr")
+            .addAttributes(":all", "class")
             .addAttributes("img", "src", "alt", "title", "width", "height")
             .addAttributes("a", "href", "rel", "target")
             .addAttributes("p", "style")
@@ -858,7 +926,27 @@ object RichTextHtmlConverter {
             .addAttributes("h2", "style")
             .addAttributes("h3", "style")
             .addAttributes("blockquote", "style")
-        return Jsoup.clean(html, "", safelist, Document.OutputSettings().prettyPrint(false))
+            .addProtocols("a", "href", "http", "https", "mailto")
+            .addProtocols("img", "src", "http", "https", "content", "file")
+        val cleaned = Jsoup.clean(html, "", safelist, Document.OutputSettings().prettyPrint(false))
+        val doc = Jsoup.parseBodyFragment(cleaned)
+        doc.select("a[href]").forEach { a ->
+            val safe = sanitizeHrefUrl(a.attr("href"))
+            if (safe == null) {
+                a.removeAttr("href")
+            } else {
+                a.attr("href", safe)
+            }
+        }
+        doc.select("img[src]").forEach { img ->
+            val safe = sanitizeImageSrc(img.attr("src"))
+            if (safe.isBlank()) {
+                img.removeAttr("src")
+            } else {
+                img.attr("src", safe)
+            }
+        }
+        return doc.body().html()
     }
 
     private fun escapeHtml(text: String): String = text

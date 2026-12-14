@@ -17,6 +17,8 @@ import com.example.core.security.CredentialVault
 import com.example.core.security.CryptoManager
 import com.example.core.security.EncryptedCredentialVault
 import com.example.data.remote.ai.AiApiService
+import com.example.data.remote.ai.DefaultFirebaseIdTokenProvider
+import com.example.data.remote.ai.FirebaseIdTokenProvider
 import com.example.data.remote.blogger.BloggerApiService
 import com.example.data.remote.wordpress.WordPressApiService
 import com.example.R
@@ -60,6 +62,12 @@ abstract class AppBindingsModule {
     abstract fun bindCredentialVault(
         impl: EncryptedCredentialVault
     ): CredentialVault
+
+    @Binds
+    @Singleton
+    abstract fun bindFirebaseIdTokenProvider(
+        impl: DefaultFirebaseIdTokenProvider
+    ): FirebaseIdTokenProvider
 }
 
 @Module

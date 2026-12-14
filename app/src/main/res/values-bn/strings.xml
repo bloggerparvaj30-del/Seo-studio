@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SEO Studio</string>
+    <string name="nav_home">হোম</string>
+    <string name="nav_editor">এডিটর</string>
+    <string name="nav_seo_tools">এসইও টুলস</string>
+    <string name="nav_articles">আর্টিকেল</string>
+    <string name="nav_settings">সেটিংস</string>
+    <string name="status_online">অনলাইন</string>
+    <string name="status_offline">অফলাইন</string>
+    <string name="new_article">নতুন আর্টিকেল</string>
+    <string name="seo_audit">ওয়েবসাইট অডিট</string>
+    <string name="keyword_tools">কীওয়ার্ড টুলস</string>
+    <string name="publish_manager">পাবলিশ ম্যানেজার</string>
+    <string name="blogger_accounts">Blogger অ্যাকাউন্ট</string>
+    <string name="wordpress_accounts">WordPress ওয়েবসাইট</string>
+    <string name="backup_restore">ব্যাকআপ ও রিস্টোর</string>
+    <string name="ai_writer_title">AI আর্টিকেল রাইটার</string>
+    <string name="ai_assistant_title">AI রাইটিং অ্যাসিস্ট্যান্ট</string>
+    <string name="disclaimer_seo_score">১৬-পয়েন্ট এসইও স্কোর স্থানীয়ভাবে অফলাইনে গণনা করা হয়; ঐচ্ছিক AI ফিচার কেবল আপনার সম্মতিতে চলে।</string>
+</resources>

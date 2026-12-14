@@ -1,5 +1,6 @@
 package com.example.domain.ai
 
+import org.jsoup.Jsoup
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,6 +46,39 @@ class ArticlePromptBuilder @Inject constructor() {
         val extra = request.additionalInstructions.ifBlank { "None" }
         val wordCount = request.targetWordCount.coerceIn(250, 5000)
 
+        if (request.action == AiGenerationAction.EXPAND_ARTICLE && request.existingHtml.isNotBlank()) {
+            val outline = extractOutlineSummary(request.existingHtml)
+            val tailExcerpt = extractTailHtmlContext(request.existingHtml, maxChars = 3200)
+            val existingDraftForExpansion = if (request.existingHtml.length <= 7500) {
+                request.existingHtml
+            } else {
+                "Existing Outline:\n$outline\n\nOpening & Ending Sections:\n${request.existingHtml.take(2000)}\n...\n$tailExcerpt"
+            }
+
+            return """
+                Expand and enrich the following $langLabel article so it reaches approximately $wordCount words while keeping high editorial quality and zero fluff.
+
+                Article Title: ${request.existingTitle.ifBlank { request.topic }}
+                Primary Focus Keyword: ${request.primaryKeyword.ifBlank { request.topic }}
+                Secondary Keywords: $secondary
+                Tone: ${request.tone.displayName}
+                Writing Style: ${request.writingStyle.displayName}
+                Target Audience: $audience
+                Additional Instructions: $extra
+
+                Expansion rules:
+                - Preserve the existing topic direction and strong points, and deepen under-explained sections with concrete examples, actionable steps, comparisons, or helpful lists (<ul>/<ol>).
+                - Add logical new <h2> / <h3> sections or FAQs where appropriate without repeating existing paragraphs verbatim.
+                - Meet the target word count (~$wordCount words) naturally without padding or fabricated stats.
+
+                Current Article HTML:
+                $existingDraftForExpansion
+
+                Also return:
+                - title, seoTitle, metaDescription, slug, secondaryKeywords, htmlContent
+            """.trimIndent()
+        }
+
         return """
             Create a complete, original, SEO-ready article in $langLabel.
 
@@ -76,8 +110,10 @@ class ArticlePromptBuilder @Inject constructor() {
 
     fun buildSectionActionPrompt(request: AiArticleRequest): String {
         val langLabel = if (request.language == AiLanguage.BENGALI) "Bengali (বাংলা)" else "English"
-        val contextSnippet = request.existingHtml.take(5000)
         val focus = request.primaryKeyword.ifBlank { request.topic }
+        val outlineSummary = extractOutlineSummary(request.existingHtml)
+        val tailHtmlContext = extractTailHtmlContext(request.existingHtml, maxChars = 4200)
+        val headSnippet = request.existingHtml.take(2500)
 
         return when (request.action) {
             AiGenerationAction.GENERATE_OUTLINE -> """
@@ -86,32 +122,39 @@ class ArticlePromptBuilder @Inject constructor() {
             """.trimIndent()
 
             AiGenerationAction.CONTINUE_WRITING -> """
-                Continue writing the following $langLabel article naturally in ${request.tone.displayName} tone (Focus keyword: "$focus").
-                Do not repeat what is already written; add the next logical <h2> section(s) and detailed paragraphs in clean HTML (<p>, <h2>, <h3>, <ul>, <ol>).
-                Existing title: ${request.existingTitle}
-                Existing HTML:
-                $contextSnippet
+                Continue writing the following $langLabel article seamlessly in ${request.tone.displayName} tone (Focus keyword: "$focus").
+                CRITICAL CONTINUATION RULES:
+                - Do NOT repeat, rewrite, or summarize sections already covered in the outline below.
+                - Continue directly after the ending excerpt shown below, maintaining consistent voice, structure, and formatting.
+                - Add the next logical <h2> section(s), <h3> subheadings if useful, and detailed paragraphs in clean HTML (<p>, <h2>, <h3>, <ul>, <ol>).
+
+                Article Title: ${request.existingTitle.ifBlank { request.topic }}
+                Covered Outline:
+                ${outlineSummary.ifBlank { "(No headings yet)" }}
+
+                Actual Ending Section(s) to Continue From:
+                $tailHtmlContext
             """.trimIndent()
 
             AiGenerationAction.EXPAND_SECTION -> """
                 Expand the following section in $langLabel with deeper explanation, concrete examples, and practical detail while preserving the original meaning and ${request.tone.displayName} tone.
                 Return clean HTML only.
                 Target section:
-                ${request.selectedExcerpt.ifBlank { contextSnippet }}
+                ${request.selectedExcerpt.ifBlank { tailHtmlContext }}
             """.trimIndent()
 
             AiGenerationAction.SHORTEN_SECTION -> """
                 Condense the following $langLabel content so it stays clear, concise, and impactful without losing key information.
                 Return clean HTML only.
                 Target section:
-                ${request.selectedExcerpt.ifBlank { contextSnippet }}
+                ${request.selectedExcerpt.ifBlank { tailHtmlContext }}
             """.trimIndent()
 
             AiGenerationAction.REWRITE_SECTION -> """
                 Rewrite the following $langLabel content to improve clarity, flow, and readability while keeping the same core facts and ${request.tone.displayName} tone.
                 Return clean HTML only.
                 Target section:
-                ${request.selectedExcerpt.ifBlank { contextSnippet }}
+                ${request.selectedExcerpt.ifBlank { tailHtmlContext }}
             """.trimIndent()
 
             AiGenerationAction.IMPROVE_INTRO -> """
@@ -122,9 +165,12 @@ class ArticlePromptBuilder @Inject constructor() {
             AiGenerationAction.GENERATE_CONCLUSION -> """
                 Write a thoughtful conclusion section in $langLabel (<h2> heading + concise summary <p> paragraphs) based on this article.
                 Return clean HTML only.
-                Article context:
-                ${request.existingTitle}
-                $contextSnippet
+                Article Title: ${request.existingTitle.ifBlank { request.topic }}
+                Article Outline:
+                ${outlineSummary.ifBlank { "(Direct summary)" }}
+
+                Ending Context:
+                $tailHtmlContext
             """.trimIndent()
 
             AiGenerationAction.GENERATE_FAQ -> """
@@ -142,8 +188,48 @@ class ArticlePromptBuilder @Inject constructor() {
                 Return ONLY the plain meta description text without quotes or HTML tags.
             """.trimIndent()
 
-            AiGenerationAction.GENERATE_ARTICLE, AiGenerationAction.REGENERATE_ARTICLE ->
-                buildStructuredArticlePrompt(request)
+            AiGenerationAction.GENERATE_ARTICLE,
+            AiGenerationAction.REGENERATE_ARTICLE,
+            AiGenerationAction.EXPAND_ARTICLE -> buildStructuredArticlePrompt(request.copy(existingHtml = request.existingHtml.ifBlank { headSnippet }))
+        }
+    }
+
+    fun extractOutlineSummary(html: String): String {
+        if (html.isBlank()) return ""
+        val doc = Jsoup.parseBodyFragment(html)
+        return doc.select("h1, h2, h3")
+            .map { el ->
+                val text = el.text().trim()
+                if (text.isNotEmpty()) "- <${el.tagName().lowercase()}> $text" else ""
+            }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    }
+
+    fun extractTailHtmlContext(html: String, maxChars: Int = 4200): String {
+        val clean = html.trim()
+        if (clean.isEmpty()) return ""
+        if (clean.length <= maxChars) return clean
+
+        val doc = Jsoup.parseBodyFragment(clean)
+        val children = doc.body().children()
+        if (children.isEmpty()) {
+            return clean.takeLast(maxChars)
+        }
+        val selected = mutableListOf<String>()
+        var totalLen = 0
+        for (idx in children.indices.reversed()) {
+            val outer = children[idx].outerHtml()
+            if (totalLen + outer.length > maxChars && selected.isNotEmpty()) {
+                break
+            }
+            selected.add(outer)
+            totalLen += outer.length + 1
+        }
+        return if (selected.isEmpty()) {
+            clean.takeLast(maxChars)
+        } else {
+            selected.reversed().joinToString("\n")
         }
     }
 

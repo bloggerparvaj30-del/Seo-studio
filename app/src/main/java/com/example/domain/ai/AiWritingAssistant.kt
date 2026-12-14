@@ -28,10 +28,13 @@ class AiWritingAssistant @Inject constructor(
             mode = prefs.aiProviderMode,
             backendEndpointUrl = prefs.aiBackendEndpointUrl,
             modelId = prefs.aiModelId,
-            consentGranted = prefs.aiConsentGranted
+            consentGranted = prefs.aiConsentGranted,
+            consentedDestinationKey = prefs.aiConsentDestinationKey
         )
-        if (!config.consentGranted) {
-            throw AiProviderException.ConsentRequired()
+        if (!config.hasValidConsentForDestination()) {
+            throw AiProviderException.ConsentRequired(
+                "Consent is required for ${AiDestinationConsent.destinationServiceName(config.mode)} before sending selected text."
+            )
         }
         if (request.selectedText.isBlank()) {
             throw AiProviderException.InvalidResponse("Select text or focus a non-empty paragraph before using the AI Assistant.")

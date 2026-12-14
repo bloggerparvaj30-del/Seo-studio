@@ -652,8 +652,9 @@ fun EditorScreen(
             selectionLabel = selLabel,
             onDismiss = { showLinkDialog = false },
             onApply = { url ->
-                viewModel.setLinkOnFocusedBlock(url)
-                showLinkDialog = false
+                if (viewModel.setLinkOnFocusedBlock(url)) {
+                    showLinkDialog = false
+                }
             }
         )
     }
@@ -726,8 +727,9 @@ fun EditorScreen(
             onGrantConsent = viewModel::grantAiConsentAndRetry,
             onCancelGeneration = viewModel::cancelAiAssistant,
             onReplaceSelection = {
-                viewModel.applyAiAssistantReplaceSelection()
-                showAiAssistantSheet = false
+                if (viewModel.applyAiAssistantReplaceSelection()) {
+                    showAiAssistantSheet = false
+                }
             },
             onInsertBelow = {
                 viewModel.applyAiAssistantInsertBelow()

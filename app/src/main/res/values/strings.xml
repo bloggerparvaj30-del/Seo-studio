@@ -15,5 +15,7 @@
     <string name="blogger_accounts">Blogger Accounts</string>
     <string name="wordpress_accounts">WordPress Sites</string>
     <string name="backup_restore">Backup &amp; Restore</string>
-    <string name="disclaimer_seo_score">Rule-based editorial readiness score (not an official Google ranking score).</string>
+    <string name="ai_writer_title">AI Article Writer</string>
+    <string name="ai_assistant_title">AI Writing Assistant</string>
+    <string name="disclaimer_seo_score">Deterministic local editorial readiness score (not an official Google ranking signal). Optional AI features run only with consent.</string>
 </resources>

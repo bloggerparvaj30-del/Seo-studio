@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
+import com.example.domain.ai.AiDestinationConsent
+import com.example.domain.ai.AiModelCatalog
 import com.example.domain.model.EditorMode
 import com.example.domain.model.PublishTargetStatus
 import com.example.domain.model.ScoringConfig
@@ -47,9 +49,18 @@ data class UserPreferences(
     val bloggerOAuthClientId: String = "",
     val aiProviderMode: AiProviderMode = AiProviderMode.FIREBASE_GEMINI,
     val aiBackendEndpointUrl: String = "",
-    val aiModelId: String = "gemini-4-hydrogen",
-    val aiConsentGranted: Boolean = false
-)
+    val aiModelId: String = AiModelCatalog.FIREBASE_DEFAULT_MODEL,
+    val aiConsentGranted: Boolean = false,
+    val aiConsentDestinationKey: String = ""
+) {
+    val hasValidAiConsentForActiveDestination: Boolean
+        get() = AiDestinationConsent.isConsentValid(
+            consentGranted = aiConsentGranted,
+            consentedDestinationKey = aiConsentDestinationKey,
+            mode = aiProviderMode,
+            backendEndpointUrl = aiBackendEndpointUrl
+        )
+}
 
 @Singleton
 class UserPreferencesRepository @Inject constructor(
@@ -70,6 +81,7 @@ class UserPreferencesRepository @Inject constructor(
         val AI_BACKEND_ENDPOINT = stringPreferencesKey("ai_backend_endpoint")
         val AI_MODEL_ID = stringPreferencesKey("ai_model_id")
         val AI_CONSENT_GRANTED = booleanPreferencesKey("ai_consent_granted")
+        val AI_CONSENT_DESTINATION_KEY = stringPreferencesKey("ai_consent_destination_key")
     }
 
     val preferences: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
@@ -95,8 +107,16 @@ class UserPreferencesRepository @Inject constructor(
             runCatching { AiProviderMode.valueOf(it) }.getOrNull()
         } ?: AiProviderMode.FIREBASE_GEMINI
         val aiEndpoint = prefs[Keys.AI_BACKEND_ENDPOINT].orEmpty()
-        val aiModel = prefs[Keys.AI_MODEL_ID]?.takeIf { it.isNotBlank() } ?: "gemini-4-hydrogen"
-        val aiConsent = prefs[Keys.AI_CONSENT_GRANTED] ?: false
+        val aiModel = prefs[Keys.AI_MODEL_ID]?.takeIf { it.isNotBlank() }
+            ?: AiModelCatalog.defaultModelFor(aiProvider)
+        val rawConsent = prefs[Keys.AI_CONSENT_GRANTED] ?: false
+        val consentDestKey = prefs[Keys.AI_CONSENT_DESTINATION_KEY].orEmpty()
+        val validConsent = AiDestinationConsent.isConsentValid(
+            consentGranted = rawConsent,
+            consentedDestinationKey = consentDestKey,
+            mode = aiProvider,
+            backendEndpointUrl = aiEndpoint
+        )
 
         UserPreferences(
             themeMode = theme,
@@ -110,7 +130,8 @@ class UserPreferencesRepository @Inject constructor(
             aiProviderMode = aiProvider,
             aiBackendEndpointUrl = aiEndpoint,
             aiModelId = aiModel,
-            aiConsentGranted = aiConsent
+            aiConsentGranted = validConsent,
+            aiConsentDestinationKey = if (validConsent) consentDestKey else ""
         )
     }
 
@@ -151,14 +172,29 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setAiProviderMode(mode: AiProviderMode) {
-        context.userPrefsDataStore.edit {
-            it[Keys.AI_PROVIDER_MODE] = mode.name
+        context.userPrefsDataStore.edit { prefs ->
+            val currentEndpoint = prefs[Keys.AI_BACKEND_ENDPOINT].orEmpty()
+            val newSig = AiDestinationConsent.signatureFor(mode, currentEndpoint)
+            if (prefs[Keys.AI_CONSENT_DESTINATION_KEY].orEmpty() != newSig) {
+                prefs[Keys.AI_CONSENT_GRANTED] = false
+                prefs[Keys.AI_CONSENT_DESTINATION_KEY] = ""
+            }
+            prefs[Keys.AI_PROVIDER_MODE] = mode.name
         }
     }
 
     suspend fun setAiBackendEndpointUrl(url: String) {
-        context.userPrefsDataStore.edit {
-            it[Keys.AI_BACKEND_ENDPOINT] = url.trim()
+        val clean = url.trim()
+        context.userPrefsDataStore.edit { prefs ->
+            val mode = prefs[Keys.AI_PROVIDER_MODE]?.let {
+                runCatching { AiProviderMode.valueOf(it) }.getOrNull()
+            } ?: AiProviderMode.FIREBASE_GEMINI
+            val newSig = AiDestinationConsent.signatureFor(mode, clean)
+            if (prefs[Keys.AI_CONSENT_DESTINATION_KEY].orEmpty() != newSig) {
+                prefs[Keys.AI_CONSENT_GRANTED] = false
+                prefs[Keys.AI_CONSENT_DESTINATION_KEY] = ""
+            }
+            prefs[Keys.AI_BACKEND_ENDPOINT] = clean
         }
     }
 
@@ -168,9 +204,36 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun grantAiConsentForCurrentDestination() {
+        context.userPrefsDataStore.edit { prefs ->
+            val mode = prefs[Keys.AI_PROVIDER_MODE]?.let {
+                runCatching { AiProviderMode.valueOf(it) }.getOrNull()
+            } ?: AiProviderMode.FIREBASE_GEMINI
+            val endpoint = prefs[Keys.AI_BACKEND_ENDPOINT].orEmpty()
+            prefs[Keys.AI_CONSENT_GRANTED] = true
+            prefs[Keys.AI_CONSENT_DESTINATION_KEY] = AiDestinationConsent.signatureFor(mode, endpoint)
+        }
+    }
+
+    suspend fun grantAiConsentForDestination(mode: AiProviderMode, backendEndpointUrl: String) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[Keys.AI_CONSENT_GRANTED] = true
+            prefs[Keys.AI_CONSENT_DESTINATION_KEY] = AiDestinationConsent.signatureFor(mode, backendEndpointUrl)
+        }
+    }
+
+    suspend fun revokeAiConsent() {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[Keys.AI_CONSENT_GRANTED] = false
+            prefs[Keys.AI_CONSENT_DESTINATION_KEY] = ""
+        }
+    }
+
     suspend fun setAiConsentGranted(granted: Boolean) {
-        context.userPrefsDataStore.edit {
-            it[Keys.AI_CONSENT_GRANTED] = granted
+        if (granted) {
+            grantAiConsentForCurrentDestination()
+        } else {
+            revokeAiConsent()
         }
     }
 }
