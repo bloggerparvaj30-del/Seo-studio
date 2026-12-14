@@ -266,6 +266,81 @@ class PublishingIntegrationTest {
         assertEquals(1, wpUpdateCalls.get())
     }
 
+    @Test
+    fun `rich formatted and ai generated html publishes cleanly to blogger and wordpress with metadata`() = runTest {
+        val richHtml = """
+            <h2 style="text-align:center;">AI ও ম্যানুয়াল এডিটর গাইড</h2>
+            <p>Learn <strong>technical</strong> <a href="https://example.com/seo">SEO</a> with <em>clarity</em>.</p>
+            <blockquote><p>Helpful content wins search.</p></blockquote>
+            <figure><img src="https://cdn.example.com/chart.webp" alt="SEO Growth Chart" /><figcaption>2026 Overview</figcaption></figure>
+            <table><tr><th>Metric</th><th>Target</th></tr><tr><td>LCP</td><td>&lt; 2.5s</td></tr></table>
+        """.trimIndent()
+
+        val article = Article(
+            id = "art-rich-pub-1",
+            title = "AI ও ম্যানুয়াল এডিটর গাইড",
+            seoTitle = "AI & Manual Editor Publishing Guide",
+            metaDescription = "Verifies rich HTML formatting and metadata publishing to Blogger and WordPress.",
+            focusKeyword = "SEO",
+            slug = "ai-manual-editor-guide",
+            tags = listOf("SEO", "Blogging"),
+            htmlContent = richHtml
+        )
+        db.articleDao().upsertArticle(ArticleMapper.toEntity(article))
+
+        val wpBase = mockServer.url("/").toString().trimEnd('/')
+        db.accountDao().upsertAccount(
+            BlogAccountEntity("acc_b2", PlatformType.BLOGGER, "Blogger", "user@gmail.com", "https://blogger.com", true, "", 1L)
+        )
+        db.accountDao().upsertAccount(
+            BlogAccountEntity("acc_w2", PlatformType.WORDPRESS, "WordPress", "editor", wpBase, true, "", 1L)
+        )
+        fakeVault.saveBloggerToken("acc_b2", BloggerOAuthToken(accessToken = "tok_b2"))
+        fakeVault.saveWordPressCredential("acc_w2", WordPressCredential("editor", "app_w2"))
+
+        var capturedBloggerBody = ""
+        var capturedWpBody = ""
+
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/blogger/v3/blogs/blog-2/posts") && request.method == "POST" -> {
+                        capturedBloggerBody = request.body.readUtf8()
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"id": "b-post-2", "url": "https://blog.blogspot.com/2026/12/guide.html", "title": "AI ও ম্যানুয়াল এডিটর গাইড", "status": "LIVE"}"""
+                        )
+                    }
+                    path.contains("/wp-json/wp/v2/tags") && request.method == "GET" ->
+                        MockResponse().setResponseCode(200).setBody("""[{"id": 5, "name": "SEO", "slug": "seo"}]""")
+                    path.contains("/wp-json/wp/v2/tags") && request.method == "POST" ->
+                        MockResponse().setResponseCode(201).setBody("""{"id": 6, "name": "Blogging", "slug": "blogging"}""")
+                    path.endsWith("/wp-json/wp/v2/posts") && request.method == "POST" -> {
+                        capturedWpBody = request.body.readUtf8()
+                        MockResponse().setResponseCode(201).setBody("""{"id": 77, "link": "$wpBase/ai-manual-editor-guide", "status": "publish"}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val bloggerDest = PublishingDestination("d_b2", "acc_b2", PlatformType.BLOGGER, "blog-2", "Blog", "https://blog.blogspot.com", selectedTagNames = listOf("SEO", "Blogging"))
+        val wpDest = PublishingDestination("d_w2", "acc_w2", PlatformType.WORDPRESS, wpBase, "WP", wpBase, selectedTagNames = listOf("SEO", "Blogging"))
+
+        val batch = publishingManager.publishToDestinations(
+            article = article,
+            destinations = listOf(bloggerDest, wpDest),
+            targetStatus = PublishTargetStatus.PUBLISHED,
+            batchId = "batch-rich-1"
+        )
+
+        assertTrue(batch.allSucceeded)
+        assertTrue(capturedBloggerBody.contains("SEO Growth Chart"))
+        assertTrue(capturedBloggerBody.contains("blockquote"))
+        assertTrue(capturedWpBody.contains("ai-manual-editor-guide"))
+        assertTrue(capturedWpBody.contains("SEO Growth Chart"))
+    }
+
     private class InMemoryCredentialVault : CredentialVault {
         private val bloggers = mutableMapOf<String, BloggerOAuthToken>()
         private val wps = mutableMapOf<String, WordPressCredential>()

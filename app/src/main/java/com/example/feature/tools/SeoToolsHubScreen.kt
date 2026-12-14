@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Key
@@ -38,6 +39,7 @@ import com.example.ui.theme.SeoTheme
 
 @Composable
 fun SeoToolsHubScreen(
+    onOpenAiWriter: (String?) -> Unit = {},
     onOpenKeywordAnalyzer: (String?) -> Unit,
     onOpenImageSeo: (String?) -> Unit,
     onOpenTechnicalSeo: (String?) -> Unit,
@@ -75,6 +77,18 @@ fun SeoToolsHubScreen(
                 }
                 ConnectivityPill(isOnline = state.isOnline)
             }
+        }
+
+        item {
+            ToolHubCard(
+                icon = Icons.Rounded.AutoAwesome,
+                tint = MaterialTheme.colorScheme.primary,
+                title = "AI Article Writer",
+                subtitle = "Generate bilingual (বাংলা/English) articles, outlines, FAQs & metadata with Gemini or backend AI",
+                badge = "AI WRITER",
+                testTag = "tools_ai_writer_card",
+                onClick = { onOpenAiWriter(activeId) }
+            )
         }
 
         item {

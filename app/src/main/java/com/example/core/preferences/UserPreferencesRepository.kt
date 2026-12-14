@@ -30,6 +30,12 @@ enum class AppLanguage(val code: String, val displayName: String) {
     BENGALI("bn", "বাংলা (Bengali)")
 }
 
+enum class AiProviderMode(val displayName: String) {
+    FIREBASE_GEMINI("Gemini (Firebase AI Logic)"),
+    BACKEND_GEMINI("Gemini (Secure Backend Proxy)"),
+    BACKEND_OPENAI("OpenAI (Secure Backend Proxy)")
+}
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val appLanguage: AppLanguage = AppLanguage.ENGLISH,
@@ -38,7 +44,11 @@ data class UserPreferences(
     val autoSaveIntervalSeconds: Int = 5,
     val backgroundSyncEnabled: Boolean = false,
     val scoringConfig: ScoringConfig = ScoringConfig(),
-    val bloggerOAuthClientId: String = ""
+    val bloggerOAuthClientId: String = "",
+    val aiProviderMode: AiProviderMode = AiProviderMode.FIREBASE_GEMINI,
+    val aiBackendEndpointUrl: String = "",
+    val aiModelId: String = "gemini-4-hydrogen",
+    val aiConsentGranted: Boolean = false
 )
 
 @Singleton
@@ -56,6 +66,10 @@ class UserPreferencesRepository @Inject constructor(
         val BACKGROUND_SYNC_ENABLED = booleanPreferencesKey("background_sync_enabled")
         val SCORING_CONFIG_JSON = stringPreferencesKey("scoring_config_json")
         val BLOGGER_CLIENT_ID = stringPreferencesKey("blogger_client_id")
+        val AI_PROVIDER_MODE = stringPreferencesKey("ai_provider_mode")
+        val AI_BACKEND_ENDPOINT = stringPreferencesKey("ai_backend_endpoint")
+        val AI_MODEL_ID = stringPreferencesKey("ai_model_id")
+        val AI_CONSENT_GRANTED = booleanPreferencesKey("ai_consent_granted")
     }
 
     val preferences: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
@@ -77,6 +91,12 @@ class UserPreferencesRepository @Inject constructor(
         } ?: ScoringConfig()
         val storedClientId = prefs[Keys.BLOGGER_CLIENT_ID].orEmpty()
         val effectiveClientId = storedClientId.ifBlank { BuildConfig.BLOGGER_OAUTH_CLIENT_ID }
+        val aiProvider = prefs[Keys.AI_PROVIDER_MODE]?.let {
+            runCatching { AiProviderMode.valueOf(it) }.getOrNull()
+        } ?: AiProviderMode.FIREBASE_GEMINI
+        val aiEndpoint = prefs[Keys.AI_BACKEND_ENDPOINT].orEmpty()
+        val aiModel = prefs[Keys.AI_MODEL_ID]?.takeIf { it.isNotBlank() } ?: "gemini-4-hydrogen"
+        val aiConsent = prefs[Keys.AI_CONSENT_GRANTED] ?: false
 
         UserPreferences(
             themeMode = theme,
@@ -86,7 +106,11 @@ class UserPreferencesRepository @Inject constructor(
             autoSaveIntervalSeconds = autoSave.coerceIn(2, 120),
             backgroundSyncEnabled = bgSync,
             scoringConfig = scoring,
-            bloggerOAuthClientId = effectiveClientId
+            bloggerOAuthClientId = effectiveClientId,
+            aiProviderMode = aiProvider,
+            aiBackendEndpointUrl = aiEndpoint,
+            aiModelId = aiModel,
+            aiConsentGranted = aiConsent
         )
     }
 
@@ -123,6 +147,30 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun setBloggerOAuthClientId(clientId: String) {
         context.userPrefsDataStore.edit {
             it[Keys.BLOGGER_CLIENT_ID] = clientId.trim()
+        }
+    }
+
+    suspend fun setAiProviderMode(mode: AiProviderMode) {
+        context.userPrefsDataStore.edit {
+            it[Keys.AI_PROVIDER_MODE] = mode.name
+        }
+    }
+
+    suspend fun setAiBackendEndpointUrl(url: String) {
+        context.userPrefsDataStore.edit {
+            it[Keys.AI_BACKEND_ENDPOINT] = url.trim()
+        }
+    }
+
+    suspend fun setAiModelId(modelId: String) {
+        context.userPrefsDataStore.edit {
+            it[Keys.AI_MODEL_ID] = modelId.trim()
+        }
+    }
+
+    suspend fun setAiConsentGranted(granted: Boolean) {
+        context.userPrefsDataStore.edit {
+            it[Keys.AI_CONSENT_GRANTED] = granted
         }
     }
 }

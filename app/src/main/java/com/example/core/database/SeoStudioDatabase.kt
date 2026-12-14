@@ -5,10 +5,12 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.example.core.database.converter.Converters
 import com.example.core.database.dao.AccountDao
+import com.example.core.database.dao.AiHistoryDao
 import com.example.core.database.dao.ArticleDao
 import com.example.core.database.dao.PublishingDao
 import com.example.core.database.dao.SeoReportDao
 import com.example.core.database.dao.UserSettingsDao
+import com.example.core.database.entity.AiGenerationHistoryEntity
 import com.example.core.database.entity.ArticleEntity
 import com.example.core.database.entity.ArticleRevisionEntity
 import com.example.core.database.entity.BlogAccountEntity
@@ -37,9 +39,10 @@ import com.example.core.database.entity.UserSettingsEntity
         TagEntity::class,
         PublishingHistoryEntity::class,
         SyncQueueEntity::class,
-        UserSettingsEntity::class
+        UserSettingsEntity::class,
+        AiGenerationHistoryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -49,4 +52,5 @@ abstract class SeoStudioDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
     abstract fun publishingDao(): PublishingDao
     abstract fun userSettingsDao(): UserSettingsDao
+    abstract fun aiHistoryDao(): AiHistoryDao
 }

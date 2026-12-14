@@ -19,4 +19,5 @@ sealed interface AppRoute {
     @Serializable data class TechnicalSeo(val articleId: String? = null) : AppRoute
     @Serializable data class ArticleHistory(val articleId: String) : AppRoute
     @Serializable data object BackupRestore : AppRoute
+    @Serializable data class AiWriter(val targetArticleId: String? = null) : AppRoute
 }

@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.example.core.database.entity.AiGenerationHistoryEntity
 import com.example.core.database.entity.ArticleEntity
 import com.example.core.database.entity.ArticleRevisionEntity
 import com.example.core.database.entity.BlogAccountEntity
@@ -208,4 +209,19 @@ interface UserSettingsDao {
 
     @Upsert
     suspend fun upsertSettings(settings: UserSettingsEntity)
+}
+
+@Dao
+interface AiHistoryDao {
+    @Query("SELECT * FROM ai_generation_history ORDER BY createdAt DESC LIMIT 50")
+    fun observeHistory(): Flow<List<AiGenerationHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistory(entry: AiGenerationHistoryEntity)
+
+    @Query("DELETE FROM ai_generation_history WHERE id = :id")
+    suspend fun deleteHistoryById(id: String)
+
+    @Query("DELETE FROM ai_generation_history")
+    suspend fun clearHistory()
 }

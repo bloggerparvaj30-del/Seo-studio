@@ -320,3 +320,34 @@ data class UserSettingsEntity(
     val scoringConfigJson: String = "",
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "ai_generation_history",
+    indices = [
+        Index(value = ["createdAt"]),
+        Index(value = ["articleId"])
+    ]
+)
+data class AiGenerationHistoryEntity(
+    @PrimaryKey val id: String,
+    val articleId: String?,
+    val topic: String,
+    val focusKeyword: String,
+    val secondaryKeywordsJson: String,
+    val language: String,
+    val targetWordCount: Int,
+    val tone: String,
+    val audience: String,
+    val writingStyle: String,
+    val providerMode: String,
+    val modelId: String,
+    val generatedTitle: String,
+    val generatedSeoTitle: String,
+    val generatedMetaDescription: String,
+    val generatedSlug: String,
+    val generatedHtml: String,
+    val promptSummary: String,
+    val seoScore: Int,
+    val wordCount: Int,
+    val createdAt: Long
+)

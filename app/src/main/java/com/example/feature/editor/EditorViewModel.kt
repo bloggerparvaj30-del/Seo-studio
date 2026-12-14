@@ -1,17 +1,26 @@
 package com.example.feature.editor
 
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.common.SlugUtils
 import com.example.core.common.UuidUtils
+import com.example.core.preferences.AiProviderMode
 import com.example.core.preferences.UserPreferencesRepository
 import com.example.data.repository.ArticleRepository
+import com.example.domain.ai.AiAssistRequest
+import com.example.domain.ai.AiAssistantAction
+import com.example.domain.ai.AiProviderConfig
+import com.example.domain.ai.AiProviderException
+import com.example.domain.ai.AiWritingAssistant
 import com.example.domain.editor.BlockType
 import com.example.domain.editor.HtmlValidationResult
 import com.example.domain.editor.InlineStyleSpan
 import com.example.domain.editor.RichBlock
 import com.example.domain.editor.RichTextHtmlConverter
+import com.example.domain.editor.TextAlignment
+import com.example.domain.editor.TextSpanRange
 import com.example.domain.model.Article
 import com.example.domain.model.ArticleStatus
 import com.example.domain.model.EditorMode
@@ -20,6 +29,7 @@ import com.example.domain.model.SeoReport
 import com.example.domain.seo.SeoAnalyzerEngine
 import com.example.domain.text.MultilingualTextProcessor
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +40,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+data class AiAssistUiState(
+    val isLoading: Boolean = false,
+    val selectedAction: AiAssistantAction? = null,
+    val targetBlockId: String = "",
+    val targetRange: TextRange = TextRange.Zero,
+    val originalText: String = "",
+    val streamingPreview: String = "",
+    val generatedResult: String? = null,
+    val errorMessage: String? = null,
+    val requiresConsent: Boolean = false
+)
+
 data class EditorUiState(
     val isLoading: Boolean = true,
     val article: Article = Article(id = UuidUtils.newId()),
@@ -38,6 +60,8 @@ data class EditorUiState(
     val richBlocks: List<RichBlock> = listOf(RichBlock()),
     val focusedBlockId: String = "",
     val pendingFocusBlockId: String? = null,
+    val blockSelections: Map<String, TextRange> = emptyMap(),
+    val activeToolbarStyle: InlineStyleSpan = InlineStyleSpan(),
     val htmlSource: String = "",
     val htmlValidation: HtmlValidationResult = HtmlValidationResult(true, emptyList(), emptyList()),
     val hasPreservedRawHtmlWarning: Boolean = false,
@@ -47,8 +71,17 @@ data class EditorUiState(
     val lastSavedTimestamp: Long? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val statusMessage: String? = null
-)
+    val statusMessage: String? = null,
+    val aiAssist: AiAssistUiState = AiAssistUiState(),
+    val aiConsentGranted: Boolean = false,
+    val aiProviderMode: AiProviderMode = AiProviderMode.FIREBASE_GEMINI
+) {
+    val focusedSelection: TextRange
+        get() = blockSelections[focusedBlockId] ?: TextRange.Zero
+
+    val hasNonEmptySelection: Boolean
+        get() = !focusedSelection.collapsed
+}
 
 @HiltViewModel
 class EditorViewModel @Inject constructor(
@@ -56,7 +89,8 @@ class EditorViewModel @Inject constructor(
     private val articleRepository: ArticleRepository,
     private val seoAnalyzerEngine: SeoAnalyzerEngine,
     private val textProcessor: MultilingualTextProcessor,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val aiWritingAssistant: AiWritingAssistant
 ) : ViewModel() {
 
     private val initialArticleId: String? = savedStateHandle.get<String>("articleId")
@@ -67,8 +101,10 @@ class EditorViewModel @Inject constructor(
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var autoSaveJob: Job? = null
+    private var aiAssistJob: Job? = null
     private var scoringConfig: ScoringConfig = ScoringConfig()
     private var autoSaveIntervalMs: Long = 5_000L
+    private var pendingTypingStyle: InlineStyleSpan? = null
 
     init {
         viewModelScope.launch {
@@ -89,6 +125,7 @@ class EditorViewModel @Inject constructor(
             val (blocks, preserved) = RichTextHtmlConverter.htmlToBlocks(article.htmlContent)
             val html = article.htmlContent.ifBlank { RichTextHtmlConverter.blocksToHtml(blocks) }
             val report = seoAnalyzerEngine.analyze(article.copy(htmlContent = html), scoringConfig)
+            val firstBlock = blocks.firstOrNull()
 
             _uiState.update {
                 it.copy(
@@ -96,13 +133,28 @@ class EditorViewModel @Inject constructor(
                     article = article.copy(htmlContent = html, lastSeoScore = report.totalScore),
                     editorMode = article.lastEditorMode,
                     richBlocks = blocks,
-                    focusedBlockId = blocks.firstOrNull()?.id.orEmpty(),
+                    focusedBlockId = firstBlock?.id.orEmpty(),
+                    activeToolbarStyle = firstBlock?.style ?: InlineStyleSpan(),
                     htmlSource = html,
                     htmlValidation = RichTextHtmlConverter.validateHtml(html),
                     hasPreservedRawHtmlWarning = preserved,
                     liveSeoReport = report,
-                    lastSavedTimestamp = if (loaded != null) loaded.updatedAt else null
+                    lastSavedTimestamp = if (loaded != null) loaded.updatedAt else null,
+                    aiConsentGranted = prefs.aiConsentGranted,
+                    aiProviderMode = prefs.aiProviderMode
                 )
+            }
+        }
+
+        // Keep AI consent / provider preferences synced live if changed elsewhere
+        viewModelScope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                _uiState.update {
+                    it.copy(
+                        aiConsentGranted = prefs.aiConsentGranted,
+                        aiProviderMode = prefs.aiProviderMode
+                    )
+                }
             }
         }
     }
@@ -181,30 +233,97 @@ class EditorViewModel @Inject constructor(
     }
 
     fun setFocusedBlock(blockId: String) {
-        _uiState.update { it.copy(focusedBlockId = blockId) }
+        pendingTypingStyle = null
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == blockId }
+        val sel = _uiState.value.blockSelections[blockId]
+            ?: TextRange((block?.text?.length ?: 0))
+        val style = if (block != null) {
+            RichTextHtmlConverter.styleAtRange(block, sel.start, sel.end)
+        } else InlineStyleSpan()
+
+        _uiState.update {
+            it.copy(
+                focusedBlockId = blockId,
+                activeToolbarStyle = style
+            )
+        }
+    }
+
+    fun updateBlockSelection(blockId: String, selection: TextRange) {
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == blockId } ?: return
+        val clamped = TextRange(
+            selection.start.coerceIn(0, block.text.length),
+            selection.end.coerceIn(0, block.text.length)
+        )
+        pendingTypingStyle = null
+        val styleAtCursor = RichTextHtmlConverter.styleAtRange(block, clamped.start, clamped.end)
+        _uiState.update {
+            it.copy(
+                focusedBlockId = blockId,
+                blockSelections = it.blockSelections + (blockId to clamped),
+                activeToolbarStyle = styleAtCursor
+            )
+        }
     }
 
     fun clearPendingFocus() {
         _uiState.update { it.copy(pendingFocusBlockId = null) }
     }
 
-    fun updateBlockText(blockId: String, newText: String) {
-        pushUndoSnapshot()
+    fun updateBlockText(blockId: String, newText: String, newSelection: TextRange? = null) {
         val currentBlocks = _uiState.value.richBlocks
         val targetIndex = currentBlocks.indexOfFirst { it.id == blockId }
         if (targetIndex < 0) return
         val targetBlock = currentBlocks[targetIndex]
 
-        if (newText.contains('\n')) {
-            val headText = newText.substringBefore('\n')
-            val tailText = newText.substringAfter('\n')
+        if (targetBlock.text == newText) {
+            if (newSelection != null) {
+                updateBlockSelection(blockId, newSelection)
+            }
+            return
+        }
+
+        pushUndoSnapshot()
+
+        // Split on Enter/newline into natural Paragraph flow for headings/quotes/lists
+        if (newText.contains('\n') && (newText.length - targetBlock.text.length) >= 1) {
+            val nlIndex = findInsertedNewlineIndex(targetBlock.text, newText)
+            val headText = newText.substring(0, nlIndex)
+            val tailText = newText.substring(nlIndex + 1)
+
             when (targetBlock.type) {
                 BlockType.H1, BlockType.H2, BlockType.H3, BlockType.BLOCKQUOTE -> {
+                    val headSpans = RichTextHtmlConverter.normalizeSpans(targetBlock.inlineSpans, headText.length)
+                    val tailSpans = targetBlock.inlineSpans.mapNotNull { span ->
+                        val s = span.start - (nlIndex + 1)
+                        val e = span.end - (nlIndex + 1)
+                        if (e > 0 && s < tailText.length) {
+                            span.copy(start = s.coerceIn(0, tailText.length), end = e.coerceIn(0, tailText.length))
+                        } else null
+                    }
                     val mutable = currentBlocks.toMutableList()
-                    mutable[targetIndex] = targetBlock.copy(text = headText, preservedInnerHtml = "")
-                    val nextParagraph = RichBlock(type = BlockType.PARAGRAPH, text = tailText)
+                    mutable[targetIndex] = targetBlock.copy(
+                        text = headText,
+                        inlineSpans = headSpans,
+                        preservedInnerHtml = ""
+                    )
+                    val nextParagraph = RichBlock(
+                        type = BlockType.PARAGRAPH,
+                        text = tailText,
+                        inlineSpans = RichTextHtmlConverter.normalizeSpans(tailSpans, tailText.length)
+                    )
                     mutable.add(targetIndex + 1, nextParagraph)
-                    applyRichBlocks(mutable, newFocusId = nextParagraph.id, pendingAutoFocusId = nextParagraph.id)
+                    val nextSelections = _uiState.value.blockSelections.toMutableMap().apply {
+                        put(targetBlock.id, TextRange(headText.length))
+                        put(nextParagraph.id, TextRange(0))
+                    }
+                    pendingTypingStyle = null
+                    applyRichBlocks(
+                        blocks = mutable,
+                        newFocusId = nextParagraph.id,
+                        pendingAutoFocusId = nextParagraph.id,
+                        updatedSelections = nextSelections
+                    )
                     return
                 }
                 BlockType.UNORDERED_LIST_ITEM, BlockType.ORDERED_LIST_ITEM -> {
@@ -213,14 +332,40 @@ class EditorViewModel @Inject constructor(
                         mutable[targetIndex] = targetBlock.copy(
                             type = BlockType.PARAGRAPH,
                             text = "",
+                            inlineSpans = emptyList(),
+                            listNestLevel = 0,
                             preservedInnerHtml = ""
                         )
-                        applyRichBlocks(mutable, newFocusId = targetBlock.id, pendingAutoFocusId = targetBlock.id)
+                        val nextSel = _uiState.value.blockSelections + (targetBlock.id to TextRange.Zero)
+                        applyRichBlocks(
+                            blocks = mutable,
+                            newFocusId = targetBlock.id,
+                            pendingAutoFocusId = targetBlock.id,
+                            updatedSelections = nextSel
+                        )
                     } else {
-                        mutable[targetIndex] = targetBlock.copy(text = headText, preservedInnerHtml = "")
-                        val nextItem = RichBlock(type = targetBlock.type, text = tailText)
+                        val headSpans = RichTextHtmlConverter.normalizeSpans(targetBlock.inlineSpans, headText.length)
+                        mutable[targetIndex] = targetBlock.copy(
+                            text = headText,
+                            inlineSpans = headSpans,
+                            preservedInnerHtml = ""
+                        )
+                        val nextItem = RichBlock(
+                            type = targetBlock.type,
+                            text = tailText,
+                            listNestLevel = targetBlock.listNestLevel
+                        )
                         mutable.add(targetIndex + 1, nextItem)
-                        applyRichBlocks(mutable, newFocusId = nextItem.id, pendingAutoFocusId = nextItem.id)
+                        val nextSelections = _uiState.value.blockSelections.toMutableMap().apply {
+                            put(targetBlock.id, TextRange(headText.length))
+                            put(nextItem.id, TextRange(0))
+                        }
+                        applyRichBlocks(
+                            blocks = mutable,
+                            newFocusId = nextItem.id,
+                            pendingAutoFocusId = nextItem.id,
+                            updatedSelections = nextSelections
+                        )
                     }
                     return
                 }
@@ -228,12 +373,79 @@ class EditorViewModel @Inject constructor(
             }
         }
 
+        // Preserve existing inline spans across character insertions / deletions / pastes (Bengali & English safe)
+        val oldSpans = RichTextHtmlConverter.normalizedSpansForBlock(targetBlock)
+        var adjustedSpans = RichTextHtmlConverter.adjustSpansForTextEdit(
+            oldText = targetBlock.text,
+            newText = newText,
+            existingSpans = oldSpans
+        )
+
+        // If the user toggled an inline style while cursor was collapsed, apply it strictly to newly inserted range
+        val activeTyping = pendingTypingStyle
+        if (activeTyping != null && newText.length > targetBlock.text.length) {
+            val (insStart, insEnd) = computeInsertedRange(targetBlock.text, newText)
+            if (insEnd > insStart) {
+                val extraSpan = TextSpanRange(
+                    start = insStart,
+                    end = insEnd,
+                    bold = activeTyping.bold,
+                    italic = activeTyping.italic,
+                    underline = activeTyping.underline,
+                    strikethrough = activeTyping.strikethrough,
+                    linkUrl = activeTyping.linkUrl
+                )
+                val withoutRange = adjustedSpans.flatMap { span ->
+                    if (span.end <= insStart || span.start >= insEnd) {
+                        listOf(span)
+                    } else {
+                        buildList {
+                            if (span.start < insStart) add(span.copy(end = insStart))
+                            if (span.end > insEnd) add(span.copy(start = insEnd))
+                        }
+                    }
+                }
+                adjustedSpans = RichTextHtmlConverter.normalizeSpans(
+                    if (extraSpan.hasAnyStyle()) withoutRange + extraSpan else withoutRange,
+                    newText.length
+                )
+            }
+        }
+
         val updatedBlocks = currentBlocks.map { block ->
             if (block.id == blockId) {
-                block.copy(text = newText, preservedInnerHtml = "")
+                block.copy(
+                    text = newText,
+                    inlineSpans = adjustedSpans,
+                    style = if (adjustedSpans.size == 1 && adjustedSpans[0].start == 0 && adjustedSpans[0].end == newText.length) {
+                        InlineStyleSpan(
+                            bold = adjustedSpans[0].bold,
+                            italic = adjustedSpans[0].italic,
+                            underline = adjustedSpans[0].underline,
+                            strikethrough = adjustedSpans[0].strikethrough,
+                            linkUrl = adjustedSpans[0].linkUrl
+                        )
+                    } else if (newText.isEmpty()) {
+                        activeTyping ?: InlineStyleSpan()
+                    } else {
+                        InlineStyleSpan(
+                            bold = adjustedSpans.any { it.bold },
+                            italic = adjustedSpans.any { it.italic },
+                            underline = adjustedSpans.any { it.underline },
+                            strikethrough = adjustedSpans.any { it.strikethrough },
+                            linkUrl = adjustedSpans.firstOrNull { !it.linkUrl.isNullOrBlank() }?.linkUrl
+                        )
+                    },
+                    preservedInnerHtml = ""
+                )
             } else block
         }
-        applyRichBlocks(updatedBlocks)
+
+        val clampedSel = newSelection?.let {
+            TextRange(it.start.coerceIn(0, newText.length), it.end.coerceIn(0, newText.length))
+        } ?: TextRange(newText.length)
+        val updatedSelections = _uiState.value.blockSelections + (blockId to clampedSel)
+        applyRichBlocks(updatedBlocks, updatedSelections = updatedSelections)
     }
 
     fun changeFocusedBlockType(type: BlockType) {
@@ -241,7 +453,12 @@ class EditorViewModel @Inject constructor(
         if (targetId.isBlank()) return
         pushUndoSnapshot()
         val updated = _uiState.value.richBlocks.map { b ->
-            if (b.id == targetId) b.copy(type = type, preservedInnerHtml = "") else b
+            if (b.id == targetId) {
+                val nextNest = if (type == BlockType.UNORDERED_LIST_ITEM || type == BlockType.ORDERED_LIST_ITEM) {
+                    b.listNestLevel
+                } else 0
+                b.copy(type = type, listNestLevel = nextNest, preservedInnerHtml = "")
+            } else b
         }
         applyRichBlocks(updated)
     }
@@ -254,48 +471,200 @@ class EditorViewModel @Inject constructor(
     ) {
         val targetId = _uiState.value.focusedBlockId
         if (targetId.isBlank()) return
-        pushUndoSnapshot()
-        val updated = _uiState.value.richBlocks.map { b ->
-            if (b.id == targetId) {
-                val s = b.style
-                b.copy(
-                    style = s.copy(
-                        bold = if (bold) !s.bold else s.bold,
-                        italic = if (italic) !s.italic else s.italic,
-                        underline = if (underline) !s.underline else s.underline,
-                        strikethrough = if (strikethrough) !s.strikethrough else s.strikethrough
-                    ),
-                    preservedInnerHtml = ""
-                )
-            } else b
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return
+        val selection = _uiState.value.blockSelections[targetId] ?: TextRange.Zero
+        val start = minOf(selection.start, selection.end).coerceIn(0, block.text.length)
+        val end = maxOf(selection.start, selection.end).coerceIn(0, block.text.length)
+
+        if (end > start) {
+            pushUndoSnapshot()
+            val updatedBlock = RichTextHtmlConverter.toggleInlineStyleInRange(
+                block = block,
+                selectionStart = start,
+                selectionEnd = end,
+                toggleBold = bold,
+                toggleItalic = italic,
+                toggleUnderline = underline,
+                toggleStrikethrough = strikethrough
+            )
+            val updatedBlocks = _uiState.value.richBlocks.map { if (it.id == targetId) updatedBlock else it }
+            applyRichBlocks(updatedBlocks)
+        } else if (block.text.isEmpty()) {
+            pushUndoSnapshot()
+            val updatedBlock = RichTextHtmlConverter.toggleInlineStyleInRange(
+                block = block,
+                selectionStart = 0,
+                selectionEnd = 0,
+                toggleBold = bold,
+                toggleItalic = italic,
+                toggleUnderline = underline,
+                toggleStrikethrough = strikethrough
+            )
+            pendingTypingStyle = updatedBlock.style
+            val updatedBlocks = _uiState.value.richBlocks.map { if (it.id == targetId) updatedBlock else it }
+            applyRichBlocks(updatedBlocks)
+        } else {
+            // Collapsed cursor inside non-empty paragraph: toggle active typing style at cursor (never mutating whole paragraph!)
+            val base = pendingTypingStyle ?: RichTextHtmlConverter.styleAtRange(block, start, end)
+            val next = base.copy(
+                bold = if (bold) !base.bold else base.bold,
+                italic = if (italic) !base.italic else base.italic,
+                underline = if (underline) !base.underline else base.underline,
+                strikethrough = if (strikethrough) !base.strikethrough else base.strikethrough
+            )
+            pendingTypingStyle = next
+            _uiState.update { it.copy(activeToolbarStyle = next) }
         }
-        applyRichBlocks(updated)
     }
 
     fun setLinkOnFocusedBlock(url: String?) {
         val targetId = _uiState.value.focusedBlockId
         if (targetId.isBlank()) return
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return
+        val selection = _uiState.value.blockSelections[targetId] ?: TextRange(0, block.text.length)
+        val start = minOf(selection.start, selection.end).coerceIn(0, block.text.length)
+        val end = maxOf(selection.start, selection.end).coerceIn(0, block.text.length)
+
+        pushUndoSnapshot()
+        val updatedBlock = if (end > start) {
+            RichTextHtmlConverter.applyLinkInRange(block, start, end, url)
+        } else {
+            RichTextHtmlConverter.applyLinkInRange(block, 0, block.text.length, url)
+        }
+        val updatedBlocks = _uiState.value.richBlocks.map { if (it.id == targetId) updatedBlock else it }
+        applyRichBlocks(updatedBlocks)
+    }
+
+    fun clearFormattingOnSelection() {
+        val targetId = _uiState.value.focusedBlockId
+        if (targetId.isBlank()) return
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return
+        val selection = _uiState.value.blockSelections[targetId] ?: TextRange.Zero
+        val start = minOf(selection.start, selection.end).coerceIn(0, block.text.length)
+        val end = maxOf(selection.start, selection.end).coerceIn(0, block.text.length)
+
+        pushUndoSnapshot()
+        pendingTypingStyle = InlineStyleSpan()
+        val updatedBlock = RichTextHtmlConverter.clearFormattingInRange(
+            block = block,
+            selectionStart = if (end > start) start else 0,
+            selectionEnd = if (end > start) end else block.text.length
+        )
+        val updatedBlocks = _uiState.value.richBlocks.map { if (it.id == targetId) updatedBlock else it }
+        applyRichBlocks(updatedBlocks)
+    }
+
+    fun cycleFocusedAlignment() {
+        val targetId = _uiState.value.focusedBlockId
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return
+        val order = TextAlignment.entries
+        val next = order[(order.indexOf(block.alignment) + 1) % order.size]
+        setFocusedAlignment(next)
+    }
+
+    fun setFocusedAlignment(alignment: TextAlignment) {
+        val targetId = _uiState.value.focusedBlockId
+        if (targetId.isBlank()) return
         pushUndoSnapshot()
         val updated = _uiState.value.richBlocks.map { b ->
-            if (b.id == targetId) {
-                b.copy(style = b.style.copy(linkUrl = url?.trim()?.ifBlank { null }), preservedInnerHtml = "")
+            if (b.id == targetId) b.copy(alignment = alignment, preservedInnerHtml = "") else b
+        }
+        applyRichBlocks(updated)
+    }
+
+    fun adjustFocusedListIndent(delta: Int) {
+        val targetId = _uiState.value.focusedBlockId
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == targetId } ?: return
+        if (block.type != BlockType.UNORDERED_LIST_ITEM && block.type != BlockType.ORDERED_LIST_ITEM) return
+        val nextLevel = (block.listNestLevel + delta).coerceIn(0, 2)
+        if (nextLevel == block.listNestLevel) return
+        pushUndoSnapshot()
+        val updated = _uiState.value.richBlocks.map { b ->
+            if (b.id == targetId) b.copy(listNestLevel = nextLevel, preservedInnerHtml = "") else b
+        }
+        applyRichBlocks(updated)
+    }
+
+    fun updateTableCell(blockId: String, rowIndex: Int, colIndex: Int, value: String) {
+        pushUndoSnapshot()
+        val updated = _uiState.value.richBlocks.map { b ->
+            if (b.id == blockId && b.type == BlockType.TABLE) {
+                val mutableRows = b.tableRows.mapIndexed { r, row ->
+                    if (r == rowIndex) {
+                        row.mapIndexed { c, cell -> if (c == colIndex) value else cell }
+                    } else row
+                }
+                b.copy(tableRows = mutableRows)
             } else b
         }
         applyRichBlocks(updated)
     }
 
-    fun insertBlockAfterFocused(type: BlockType, imageUrl: String = "", imageAlt: String = "", tableRows: List<List<String>> = emptyList()) {
+    fun addTableRow(blockId: String) {
+        pushUndoSnapshot()
+        val updated = _uiState.value.richBlocks.map { b ->
+            if (b.id == blockId && b.type == BlockType.TABLE) {
+                val cols = b.tableRows.firstOrNull()?.size ?: 2
+                b.copy(tableRows = b.tableRows + listOf(List(cols) { "" }))
+            } else b
+        }
+        applyRichBlocks(updated)
+    }
+
+    fun removeLastTableRow(blockId: String) {
+        pushUndoSnapshot()
+        val updated = _uiState.value.richBlocks.map { b ->
+            if (b.id == blockId && b.type == BlockType.TABLE && b.tableRows.size > 1) {
+                b.copy(tableRows = b.tableRows.dropLast(1))
+            } else b
+        }
+        applyRichBlocks(updated)
+    }
+
+    fun addTableColumn(blockId: String) {
+        pushUndoSnapshot()
+        val updated = _uiState.value.richBlocks.map { b ->
+            if (b.id == blockId && b.type == BlockType.TABLE) {
+                val nextCols = (b.tableRows.firstOrNull()?.size ?: 2) + 1
+                val nextRows = b.tableRows.mapIndexed { r, row ->
+                    row + if (r == 0) "Header $nextCols" else ""
+                }
+                b.copy(tableRows = nextRows)
+            } else b
+        }
+        applyRichBlocks(updated)
+    }
+
+    fun updateImageBlockMeta(blockId: String, url: String, alt: String, caption: String) {
+        pushUndoSnapshot()
+        val updated = _uiState.value.richBlocks.map { b ->
+            if (b.id == blockId && b.type == BlockType.IMAGE) {
+                b.copy(imageUrl = url.trim(), imageAlt = alt.trim(), imageCaption = caption.trim())
+            } else b
+        }
+        applyRichBlocks(updated)
+    }
+
+    fun insertBlockAfterFocused(
+        type: BlockType,
+        imageUrl: String = "",
+        imageAlt: String = "",
+        imageCaption: String = "",
+        tableRows: List<List<String>> = emptyList()
+    ) {
         pushUndoSnapshot()
         val blocks = _uiState.value.richBlocks.toMutableList()
         val idx = blocks.indexOfFirst { it.id == _uiState.value.focusedBlockId }
         val newBlock = RichBlock(
             type = type,
-            imageUrl = imageUrl,
-            imageAlt = imageAlt,
+            imageUrl = imageUrl.trim(),
+            imageAlt = imageAlt.trim(),
+            imageCaption = imageCaption.trim(),
             tableRows = tableRows
         )
         val insertAt = if (idx >= 0) idx + 1 else blocks.size
         blocks.add(insertAt, newBlock)
+        pendingTypingStyle = null
         applyRichBlocks(blocks, newFocusId = newBlock.id, pendingAutoFocusId = newBlock.id)
     }
 
@@ -303,7 +672,12 @@ class EditorViewModel @Inject constructor(
         if (_uiState.value.richBlocks.size <= 1) return
         pushUndoSnapshot()
         val remaining = _uiState.value.richBlocks.filterNot { it.id == blockId }
-        applyRichBlocks(remaining, newFocusId = remaining.lastOrNull()?.id.orEmpty())
+        val nextFocus = remaining.lastOrNull()?.id.orEmpty()
+        applyRichBlocks(
+            blocks = remaining,
+            newFocusId = nextFocus,
+            updatedSelections = _uiState.value.blockSelections - blockId
+        )
     }
 
     fun updateHtmlSource(newHtml: String) {
@@ -331,6 +705,230 @@ class EditorViewModel @Inject constructor(
         _uiState.update { it.copy(statusMessage = "Replaced match(es) in HTML.") }
     }
 
+    fun replaceInEditor(find: String, replace: String, replaceAll: Boolean) {
+        if (find.isEmpty()) return
+        if (_uiState.value.editorMode == EditorMode.HTML_SOURCE) {
+            replaceInHtml(find, replace, replaceAll)
+            return
+        }
+
+        val currentBlocks = _uiState.value.richBlocks
+        var totalReplaced = 0
+        val updatedBlocks = currentBlocks.map { block ->
+            if (!block.text.contains(find) || (!replaceAll && totalReplaced > 0)) {
+                block
+            } else {
+                val nextText = if (replaceAll) {
+                    val count = Regex.escape(find).toRegex().findAll(block.text).count()
+                    totalReplaced += count
+                    block.text.replace(find, replace)
+                } else {
+                    totalReplaced++
+                    block.text.replaceFirst(find, replace)
+                }
+                val adjustedSpans = RichTextHtmlConverter.adjustSpansForTextEdit(
+                    oldText = block.text,
+                    newText = nextText,
+                    existingSpans = RichTextHtmlConverter.normalizedSpansForBlock(block)
+                )
+                block.copy(text = nextText, inlineSpans = adjustedSpans, preservedInnerHtml = "")
+            }
+        }
+        if (totalReplaced == 0) {
+            _uiState.update { it.copy(statusMessage = "No matches found for \"$find\".") }
+            return
+        }
+        pushUndoSnapshot()
+        applyRichBlocks(updatedBlocks)
+        _uiState.update { it.copy(statusMessage = "Replaced $totalReplaced match(es).") }
+    }
+
+    // In-Editor Contextual AI Writing Assistant
+    fun grantAiConsentAndRetry() {
+        viewModelScope.launch {
+            preferencesRepository.setAiConsentGranted(true)
+            val pending = _uiState.value.aiAssist
+            _uiState.update {
+                it.copy(
+                    aiConsentGranted = true,
+                    aiAssist = it.aiAssist.copy(requiresConsent = false, errorMessage = null)
+                )
+            }
+            pending.selectedAction?.let { runAiAssistantAction(it) }
+        }
+    }
+
+    fun runAiAssistantAction(action: AiAssistantAction) {
+        val state = _uiState.value
+        val focusedBlock = state.richBlocks.firstOrNull { it.id == state.focusedBlockId }
+        if (focusedBlock == null || focusedBlock.text.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    aiAssist = AiAssistUiState(
+                        selectedAction = action,
+                        errorMessage = "Focus a non-empty paragraph or select text first."
+                    )
+                )
+            }
+            return
+        }
+
+        val sel = state.blockSelections[focusedBlock.id] ?: TextRange.Zero
+        val start = minOf(sel.start, sel.end).coerceIn(0, focusedBlock.text.length)
+        val end = maxOf(sel.start, sel.end).coerceIn(0, focusedBlock.text.length)
+        val hasRange = end > start
+        val targetText = if (hasRange) focusedBlock.text.substring(start, end) else focusedBlock.text
+        val surrounding = state.richBlocks
+            .filter { it.text.isNotBlank() && it.id != focusedBlock.id }
+            .take(3)
+            .joinToString("\n") { it.text }
+
+        if (!state.aiConsentGranted) {
+            _uiState.update {
+                it.copy(
+                    aiAssist = AiAssistUiState(
+                        selectedAction = action,
+                        targetBlockId = focusedBlock.id,
+                        targetRange = if (hasRange) TextRange(start, end) else TextRange(0, focusedBlock.text.length),
+                        originalText = targetText,
+                        requiresConsent = true
+                    )
+                )
+            }
+            return
+        }
+
+        aiAssistJob?.cancel()
+        aiAssistJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    aiAssist = AiAssistUiState(
+                        isLoading = true,
+                        selectedAction = action,
+                        targetBlockId = focusedBlock.id,
+                        targetRange = if (hasRange) TextRange(start, end) else TextRange(0, focusedBlock.text.length),
+                        originalText = targetText,
+                        streamingPreview = "",
+                        generatedResult = null,
+                        errorMessage = null,
+                        requiresConsent = false
+                    )
+                )
+            }
+            try {
+                val prefs = preferencesRepository.preferences.first()
+                val config = AiProviderConfig(
+                    mode = prefs.aiProviderMode,
+                    backendEndpointUrl = prefs.aiBackendEndpointUrl,
+                    modelId = prefs.aiModelId,
+                    consentGranted = prefs.aiConsentGranted
+                )
+                val result = aiWritingAssistant.transformSelection(
+                    request = AiAssistRequest(
+                        action = action,
+                        selectedText = targetText,
+                        surroundingContext = surrounding,
+                        articleTitle = state.article.title,
+                        focusKeyword = state.article.focusKeyword
+                    ),
+                    overrideConfig = config,
+                    onStreamProgress = { chunk ->
+                        _uiState.update {
+                            it.copy(aiAssist = it.aiAssist.copy(streamingPreview = chunk))
+                        }
+                    }
+                )
+                _uiState.update {
+                    it.copy(
+                        aiAssist = it.aiAssist.copy(
+                            isLoading = false,
+                            generatedResult = result,
+                            errorMessage = null
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update {
+                    it.copy(aiAssist = it.aiAssist.copy(isLoading = false))
+                }
+                throw e
+            } catch (e: AiProviderException.ConsentRequired) {
+                _uiState.update {
+                    it.copy(
+                        aiAssist = it.aiAssist.copy(
+                            isLoading = false,
+                            requiresConsent = true,
+                            errorMessage = null
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        aiAssist = it.aiAssist.copy(
+                            isLoading = false,
+                            errorMessage = e.localizedMessage ?: "AI Assistant failed. Please retry."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelAiAssistant() {
+        aiAssistJob?.cancel()
+        _uiState.update { it.copy(aiAssist = AiAssistUiState()) }
+    }
+
+    fun applyAiAssistantReplaceSelection() {
+        val assist = _uiState.value.aiAssist
+        val replacement = assist.generatedResult ?: return
+        val block = _uiState.value.richBlocks.firstOrNull { it.id == assist.targetBlockId } ?: return
+        val start = assist.targetRange.start.coerceIn(0, block.text.length)
+        val end = assist.targetRange.end.coerceIn(start, block.text.length)
+        val updatedText = buildString {
+            append(block.text.substring(0, start))
+            append(replacement)
+            append(block.text.substring(end))
+        }
+        val nextCursor = (start + replacement.length).coerceIn(0, updatedText.length)
+        pendingTypingStyle = null
+        updateBlockText(block.id, updatedText, TextRange(nextCursor))
+        _uiState.update {
+            it.copy(
+                aiAssist = AiAssistUiState(),
+                statusMessage = "AI suggestion applied to selection."
+            )
+        }
+    }
+
+    fun applyAiAssistantInsertBelow() {
+        val assist = _uiState.value.aiAssist
+        val generated = assist.generatedResult ?: return
+        pushUndoSnapshot()
+        val blocks = _uiState.value.richBlocks.toMutableList()
+        val idx = blocks.indexOfFirst { it.id == assist.targetBlockId }
+        val insertAt = if (idx >= 0) idx + 1 else blocks.size
+        val newBlock = RichBlock(type = BlockType.PARAGRAPH, text = generated)
+        blocks.add(insertAt, newBlock)
+        applyRichBlocks(
+            blocks = blocks,
+            newFocusId = newBlock.id,
+            pendingAutoFocusId = newBlock.id,
+            updatedSelections = _uiState.value.blockSelections + (newBlock.id to TextRange(generated.length))
+        )
+        _uiState.update {
+            it.copy(
+                aiAssist = AiAssistUiState(),
+                statusMessage = "AI text inserted as a new paragraph below."
+            )
+        }
+    }
+
+    fun dismissAiAssistantPreview() {
+        _uiState.update { it.copy(aiAssist = AiAssistUiState()) }
+    }
+
     fun requestModeSwitch(targetMode: EditorMode) {
         val current = _uiState.value
         if (current.editorMode == targetMode) return
@@ -339,7 +937,6 @@ class EditorViewModel @Inject constructor(
             val validation = RichTextHtmlConverter.validateHtml(current.htmlSource)
             val (_, hasPreserved) = RichTextHtmlConverter.htmlToBlocks(current.htmlSource)
             if (!validation.isValid || hasPreserved) {
-                // Ask user before switching so unsupported/invalid HTML is never silently lost
                 _uiState.update { it.copy(pendingModeSwitchConfirmation = targetMode) }
                 return
             }
@@ -419,7 +1016,7 @@ class EditorViewModel @Inject constructor(
     private fun pushUndoSnapshot() {
         val currentHtml = _uiState.value.htmlSource
         if (undoStack.lastOrNull() != currentHtml) {
-            if (undoStack.size >= 30) undoStack.removeFirst()
+            if (undoStack.size >= 40) undoStack.removeFirst()
             undoStack.addLast(currentHtml)
             redoStack.clear()
         }
@@ -432,9 +1029,13 @@ class EditorViewModel @Inject constructor(
             plainTextContent = textProcessor.extractPlainTextFromHtml(html)
         )
         val report = seoAnalyzerEngine.analyze(updatedArticle, scoringConfig)
+        pendingTypingStyle = null
+        val focusId = _uiState.value.focusedBlockId.takeIf { id -> blocks.any { it.id == id } }
+            ?: blocks.firstOrNull()?.id.orEmpty()
         _uiState.update {
             it.copy(
                 richBlocks = blocks,
+                focusedBlockId = focusId,
                 htmlSource = html,
                 htmlValidation = RichTextHtmlConverter.validateHtml(html),
                 hasPreservedRawHtmlWarning = preserved,
@@ -455,7 +1056,8 @@ class EditorViewModel @Inject constructor(
     private fun applyRichBlocks(
         blocks: List<RichBlock>,
         newFocusId: String? = null,
-        pendingAutoFocusId: String? = null
+        pendingAutoFocusId: String? = null,
+        updatedSelections: Map<String, TextRange>? = null
     ) {
         val html = RichTextHtmlConverter.blocksToHtml(blocks)
         val updatedArticle = _uiState.value.article.copy(
@@ -463,11 +1065,23 @@ class EditorViewModel @Inject constructor(
             plainTextContent = textProcessor.extractPlainTextFromHtml(html)
         )
         val report = seoAnalyzerEngine.analyze(updatedArticle, scoringConfig)
+        val effectiveFocus = newFocusId ?: _uiState.value.focusedBlockId
+        val effectiveSelections = updatedSelections ?: _uiState.value.blockSelections
+        val focusedBlock = blocks.firstOrNull { it.id == effectiveFocus }
+        val focusedSel = effectiveSelections[effectiveFocus] ?: TextRange.Zero
+        val toolbarStyle = if (pendingTypingStyle != null && focusedSel.collapsed) {
+            pendingTypingStyle!!
+        } else if (focusedBlock != null) {
+            RichTextHtmlConverter.styleAtRange(focusedBlock, focusedSel.start, focusedSel.end)
+        } else InlineStyleSpan()
+
         _uiState.update {
             it.copy(
                 richBlocks = blocks,
-                focusedBlockId = newFocusId ?: it.focusedBlockId,
+                focusedBlockId = effectiveFocus,
                 pendingFocusBlockId = pendingAutoFocusId ?: it.pendingFocusBlockId,
+                blockSelections = effectiveSelections,
+                activeToolbarStyle = toolbarStyle,
                 htmlSource = html,
                 htmlValidation = RichTextHtmlConverter.validateHtml(html),
                 article = updatedArticle.copy(
@@ -554,5 +1168,30 @@ class EditorViewModel @Inject constructor(
 
     fun clearStatusMessage() {
         _uiState.update { it.copy(statusMessage = null) }
+    }
+
+    private fun findInsertedNewlineIndex(oldText: String, newText: String): Int {
+        var i = 0
+        val limit = minOf(oldText.length, newText.length)
+        while (i < limit && oldText[i] == newText[i]) {
+            if (newText[i] == '\n') return i
+            i++
+        }
+        return newText.indexOf('\n').coerceAtLeast(0)
+    }
+
+    private fun computeInsertedRange(oldText: String, newText: String): Pair<Int, Int> {
+        var prefix = 0
+        val minLen = minOf(oldText.length, newText.length)
+        while (prefix < minLen && oldText[prefix] == newText[prefix]) {
+            prefix++
+        }
+        var oldSuffix = oldText.length
+        var newSuffix = newText.length
+        while (oldSuffix > prefix && newSuffix > prefix && oldText[oldSuffix - 1] == newText[newSuffix - 1]) {
+            oldSuffix--
+            newSuffix--
+        }
+        return prefix to newSuffix
     }
 }

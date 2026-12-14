@@ -6,6 +6,7 @@ import com.example.core.common.AndroidConnectivityObserver
 import com.example.core.common.ConnectivityObserver
 import com.example.core.database.SeoStudioDatabase
 import com.example.core.database.dao.AccountDao
+import com.example.core.database.dao.AiHistoryDao
 import com.example.core.database.dao.ArticleDao
 import com.example.core.database.dao.PublishingDao
 import com.example.core.database.dao.SeoReportDao
@@ -15,6 +16,7 @@ import com.example.core.security.AndroidKeystoreCryptoManager
 import com.example.core.security.CredentialVault
 import com.example.core.security.CryptoManager
 import com.example.core.security.EncryptedCredentialVault
+import com.example.data.remote.ai.AiApiService
 import com.example.data.remote.blogger.BloggerApiService
 import com.example.data.remote.wordpress.WordPressApiService
 import com.example.R
@@ -81,7 +83,10 @@ object AppProvidesModule {
             SeoStudioDatabase::class.java,
             "seo_studio.db"
         )
-            .addMigrations(DatabaseMigrations.MIGRATION_1_2)
+            .addMigrations(
+                DatabaseMigrations.MIGRATION_1_2,
+                DatabaseMigrations.MIGRATION_2_3
+            )
             .build()
     }
 
@@ -90,6 +95,7 @@ object AppProvidesModule {
     @Provides fun provideAccountDao(db: SeoStudioDatabase): AccountDao = db.accountDao()
     @Provides fun providePublishingDao(db: SeoStudioDatabase): PublishingDao = db.publishingDao()
     @Provides fun provideUserSettingsDao(db: SeoStudioDatabase): UserSettingsDao = db.userSettingsDao()
+    @Provides fun provideAiHistoryDao(db: SeoStudioDatabase): AiHistoryDao = db.aiHistoryDao()
 
     @Provides
     @Singleton
@@ -132,4 +138,9 @@ object AppProvidesModule {
     @Singleton
     fun provideWordPressApiService(retrofit: Retrofit): WordPressApiService =
         retrofit.create(WordPressApiService::class.java)
+
+    @Provides
+    @Singleton
+    fun provideAiApiService(retrofit: Retrofit): AiApiService =
+        retrofit.create(AiApiService::class.java)
 }

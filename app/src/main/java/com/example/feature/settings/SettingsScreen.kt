@@ -284,7 +284,7 @@ fun SettingsScreen(
                     Text("Security & Storage", style = MaterialTheme.typography.titleMedium)
                     Text("Credentials encrypted at rest via Android Keystore (AES-256-GCM).", style = MaterialTheme.typography.bodySmall)
                     Text("Stored articles: ${state.articleCount} • Connected accounts: ${state.accountCount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("SEO Studio v1.0.0 — 100% Rule-Based Offline SEO Engine (Zero AI Dependencies)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text("SEO Studio — Deterministic Offline SEO Engine + Optional AI Writer & Assistant", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }

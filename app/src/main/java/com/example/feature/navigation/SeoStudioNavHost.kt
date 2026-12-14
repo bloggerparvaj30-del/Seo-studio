@@ -38,6 +38,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.feature.accounts.BloggerAccountsScreen
 import com.example.feature.accounts.WordPressAccountsScreen
+import com.example.feature.aiwriter.AiWriterScreen
 import com.example.feature.articles.ArticleHistoryScreen
 import com.example.feature.articles.ArticlesScreen
 import com.example.feature.backup.BackupRestoreScreen
@@ -178,6 +179,7 @@ fun SeoStudioAppShell(
                     composable<AppRoute.Home> {
                         DashboardScreen(
                             onNewArticle = { navController.navigate(AppRoute.Editor(articleId = null)) },
+                            onOpenAiWriter = { navController.navigate(AppRoute.AiWriter(targetArticleId = null)) },
                             onOpenArticle = { id -> navController.navigate(AppRoute.Editor(articleId = id)) },
                             onOpenSeoAudit = { navController.navigate(AppRoute.WebsiteAudit) },
                             onOpenKeywordTools = { navController.navigate(AppRoute.KeywordAnalyzer(null)) },
@@ -190,12 +192,14 @@ fun SeoStudioAppShell(
                     composable<AppRoute.Editor> {
                         EditorScreen(
                             onOpenSeoReport = { id -> navController.navigate(AppRoute.SeoAuditReport(id)) },
-                            onOpenPublishing = { id -> navController.navigate(AppRoute.PublishingManager(id)) }
+                            onOpenPublishing = { id -> navController.navigate(AppRoute.PublishingManager(id)) },
+                            onOpenAiWriter = { id -> navController.navigate(AppRoute.AiWriter(targetArticleId = id)) }
                         )
                     }
 
                     composable<AppRoute.SeoTools> {
                         SeoToolsHubScreen(
+                            onOpenAiWriter = { id -> navController.navigate(AppRoute.AiWriter(targetArticleId = id)) },
                             onOpenKeywordAnalyzer = { id -> navController.navigate(AppRoute.KeywordAnalyzer(id)) },
                             onOpenImageSeo = { id -> navController.navigate(AppRoute.ImageSeo(id)) },
                             onOpenTechnicalSeo = { id -> navController.navigate(AppRoute.TechnicalSeo(id)) },
@@ -268,6 +272,17 @@ fun SeoStudioAppShell(
                         BackupRestoreScreen(
                             currentUserId = currentUserId,
                             onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<AppRoute.AiWriter> {
+                        AiWriterScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenInEditor = { id ->
+                                navController.navigate(AppRoute.Editor(articleId = id)) {
+                                    popUpTo<AppRoute.AiWriter> { inclusive = true }
+                                }
+                            }
                         )
                     }
                 }

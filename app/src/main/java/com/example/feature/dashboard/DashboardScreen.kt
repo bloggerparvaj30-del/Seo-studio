@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -64,6 +65,7 @@ import java.util.Locale
 @Composable
 fun DashboardScreen(
     onNewArticle: () -> Unit,
+    onOpenAiWriter: () -> Unit = {},
     onOpenArticle: (String) -> Unit,
     onOpenSeoAudit: () -> Unit,
     onOpenKeywordTools: () -> Unit,
@@ -116,7 +118,7 @@ fun DashboardScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = onNewArticle,
@@ -125,16 +127,26 @@ fun DashboardScreen(
                                 .testTag("dashboard_new_article_button")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (bn) "নতুন আর্টিকেল" else "New Article")
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (bn) "নতুন" else "New")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenAiWriter,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("dashboard_ai_writer_button")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (bn) "AI রাইটার" else "AI Writer")
                         }
                         FilledTonalButton(
                             onClick = onOpenSeoAudit,
                             modifier = Modifier.testTag("dashboard_seo_audit_shortcut")
                         ) {
                             Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (bn) "অডিট" else "Site Audit")
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (bn) "অডিট" else "Audit")
                         }
                     }
                 }

@@ -16,6 +16,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.preferences.UserPreferences
 import com.example.core.preferences.UserPreferencesRepository
+import com.example.core.security.configureAppCheck
 import com.example.data.remote.blogger.BloggerAuthManager
 import com.example.feature.auth.AuthScreen
 import com.example.feature.auth.signOutFromFirebase
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         bloggerAuthManager.handleRedirectIntent(intent)
 

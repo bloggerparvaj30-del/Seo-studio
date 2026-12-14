@@ -1,8 +1,5 @@
 package com.example.feature.editor
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
@@ -10,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,19 +33,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.automirrored.rounded.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.rounded.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.FormatAlignJustify
 import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatClear
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.FormatQuote
@@ -60,7 +66,6 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -69,7 +74,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -92,11 +96,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,8 +113,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.design.components.ConfirmationDialog
 import com.example.core.design.components.SeoScoreRing
+import com.example.core.preferences.AiProviderMode
 import com.example.domain.editor.BlockType
 import com.example.domain.editor.RichBlock
+import com.example.domain.editor.TextAlignment
 import com.example.domain.model.EditorMode
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SeoTheme
@@ -116,16 +126,21 @@ import kotlinx.coroutines.launch
 fun EditorScreen(
     onOpenSeoReport: (String) -> Unit,
     onOpenPublishing: (String) -> Unit,
+    onOpenAiWriter: (String?) -> Unit = {},
     viewModel: EditorViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val semantic = SeoTheme.semantic
     val scope = rememberCoroutineScope()
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
 
     var showMetadataSheet by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
     var showFindReplaceDialog by remember { mutableStateOf(false) }
     var showImageInsertDialog by remember { mutableStateOf(false) }
+    var editingImageBlock by remember { mutableStateOf<RichBlock?>(null) }
+    var showAiAssistantSheet by remember { mutableStateOf(false) }
     var showViewModeMenu by remember { mutableStateOf(false) }
     var isTitleFocused by remember { mutableStateOf(false) }
 
@@ -138,7 +153,7 @@ fun EditorScreen(
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
     ) {
-        // Premium Blogger-style Top Header with subtle gradient atmosphere
+        // Premium Blogger-style Top Header
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp
@@ -179,7 +194,7 @@ fun EditorScreen(
                         )
                     }
 
-                    // Premium View Mode Switcher Pill (Compose / HTML)
+                    // View Mode Switcher Pill (Compose / HTML)
                     Box {
                         Surface(
                             onClick = { showViewModeMenu = true },
@@ -251,7 +266,36 @@ fun EditorScreen(
 
                     Spacer(Modifier.weight(1f))
 
-                    // Tactile Preview Emulator Toggle
+                    // AI Article Writer Shortcut Pill
+                    Surface(
+                        onClick = { onOpenAiWriter(state.article.id) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .testTag("editor_open_ai_writer_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Open AI Article Writer",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "AI",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    // Preview Emulator Toggle
                     Surface(
                         onClick = { viewModel.toggleLivePreview() },
                         shape = RoundedCornerShape(10.dp),
@@ -295,7 +339,6 @@ fun EditorScreen(
                         )
                     }
 
-                    // Prominent Blogger-style Publish Pill
                     Button(
                         onClick = {
                             scope.launch {
@@ -491,6 +534,17 @@ fun EditorScreen(
             }
         }
 
+        if (state.hasPreservedRawHtmlWarning && state.editorMode == EditorMode.RICH_TEXT) {
+            Surface(color = semantic.warningContainer, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Custom HTML elements were preserved safely as HTML blocks to prevent data loss.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semantic.warning,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         // Main Editor Canvas or Live Preview Emulator
         when {
             state.showLivePreview -> {
@@ -516,13 +570,19 @@ fun EditorScreen(
                     hasPendingSeoMeta = hasPendingSeoMeta,
                     onOpenSettings = { showMetadataSheet = true },
                     onFocusBlock = viewModel::setFocusedBlock,
+                    onSelectionChange = viewModel::updateBlockSelection,
                     onConsumedAutoFocus = viewModel::clearPendingFocus,
                     onBlockTextChange = viewModel::updateBlockText,
                     onRemoveBlock = viewModel::removeBlock,
                     onChangeBlockType = viewModel::changeFocusedBlockType,
                     onToggleStyle = viewModel::toggleFocusedStyle,
+                    onCycleAlignment = viewModel::cycleFocusedAlignment,
+                    onIndentList = { viewModel.adjustFocusedListIndent(+1) },
+                    onOutdentList = { viewModel.adjustFocusedListIndent(-1) },
+                    onClearFormatting = viewModel::clearFormattingOnSelection,
                     onOpenLinkDialog = { showLinkDialog = true },
                     onOpenImageDialog = { showImageInsertDialog = true },
+                    onEditImageBlock = { editingImageBlock = it },
                     onInsertTable = {
                         viewModel.insertBlockAfterFocused(
                             type = BlockType.TABLE,
@@ -532,8 +592,14 @@ fun EditorScreen(
                             )
                         )
                     },
+                    onUpdateTableCell = viewModel::updateTableCell,
+                    onAddTableRow = viewModel::addTableRow,
+                    onRemoveTableRow = viewModel::removeLastTableRow,
+                    onAddTableColumn = viewModel::addTableColumn,
                     onInsertDivider = { viewModel.insertBlockAfterFocused(BlockType.DIVIDER) },
                     onInsertParagraph = { viewModel.insertBlockAfterFocused(BlockType.PARAGRAPH) },
+                    onOpenFindReplace = { showFindReplaceDialog = true },
+                    onOpenAiAssistant = { showAiAssistantSheet = true },
                     onUndo = viewModel::undo,
                     onRedo = viewModel::redo,
                     modifier = Modifier.weight(1f)
@@ -575,74 +641,104 @@ fun EditorScreen(
     }
 
     if (showLinkDialog) {
-        val currentLink = state.richBlocks.firstOrNull { it.id == state.focusedBlockId }?.style?.linkUrl.orEmpty()
-        var urlInput by remember { mutableStateOf(currentLink) }
-        AlertDialog(
-            onDismissRequest = { showLinkDialog = false },
-            title = { Text("Hyperlink Block") },
-            text = {
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("URL (https://... or /slug)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.setLinkOnFocusedBlock(urlInput)
-                    showLinkDialog = false
-                }) { Text("Apply") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLinkDialog = false }) { Text("Cancel") }
+        val currentLink = state.activeToolbarStyle.linkUrl.orEmpty()
+        val selLabel = if (state.hasNonEmptySelection) {
+            "Applying link strictly to selected text."
+        } else {
+            "No range selected — link applies to the current block."
+        }
+        InsertLinkDialog(
+            initialUrl = currentLink,
+            selectionLabel = selLabel,
+            onDismiss = { showLinkDialog = false },
+            onApply = { url ->
+                viewModel.setLinkOnFocusedBlock(url)
+                showLinkDialog = false
             }
         )
     }
 
     if (showImageInsertDialog) {
-        InsertImageDialog(
+        InsertOrEditImageDialog(
+            isEdit = false,
             onDismiss = { showImageInsertDialog = false },
-            onInsert = { url, alt ->
-                viewModel.insertBlockAfterFocused(BlockType.IMAGE, imageUrl = url, imageAlt = alt)
+            onConfirm = { url, alt, caption ->
+                viewModel.insertBlockAfterFocused(
+                    type = BlockType.IMAGE,
+                    imageUrl = url,
+                    imageAlt = alt,
+                    imageCaption = caption
+                )
                 showImageInsertDialog = false
             }
         )
     }
 
+    editingImageBlock?.let { imgBlock ->
+        InsertOrEditImageDialog(
+            initialUrl = imgBlock.imageUrl,
+            initialAlt = imgBlock.imageAlt,
+            initialCaption = imgBlock.imageCaption,
+            isEdit = true,
+            onDismiss = { editingImageBlock = null },
+            onConfirm = { url, alt, caption ->
+                viewModel.updateImageBlockMeta(imgBlock.id, url, alt, caption)
+                editingImageBlock = null
+            }
+        )
+    }
+
     if (showFindReplaceDialog) {
-        var findText by remember { mutableStateOf("") }
-        var replaceText by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showFindReplaceDialog = false },
-            title = { Text("Search & Replace in HTML") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = findText,
-                        onValueChange = { findText = it },
-                        label = { Text("Find") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = replaceText,
-                        onValueChange = { replaceText = it },
-                        label = { Text("Replace with") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+        EditorFindReplaceDialog(
+            modeLabel = if (state.editorMode == EditorMode.HTML_SOURCE) "HTML" else "Compose",
+            onDismiss = { showFindReplaceDialog = false },
+            onReplaceFirst = { find, replace -> viewModel.replaceInEditor(find, replace, replaceAll = false) },
+            onReplaceAll = { find, replace -> viewModel.replaceInEditor(find, replace, replaceAll = true) }
+        )
+    }
+
+    if (showAiAssistantSheet) {
+        val focusedBlock = state.richBlocks.firstOrNull { it.id == state.focusedBlockId }
+        val sel = state.focusedSelection
+        val previewText = if (focusedBlock != null && !sel.collapsed) {
+            val s = minOf(sel.start, sel.end).coerceIn(0, focusedBlock.text.length)
+            val e = maxOf(sel.start, sel.end).coerceIn(s, focusedBlock.text.length)
+            focusedBlock.text.substring(s, e)
+        } else {
+            focusedBlock?.text.orEmpty()
+        }
+        val providerLabel = when (state.aiProviderMode) {
+            AiProviderMode.FIREBASE_GEMINI -> "Gemini (Firebase AI Logic)"
+            AiProviderMode.BACKEND_GEMINI -> "Gemini (Backend Proxy)"
+            AiProviderMode.BACKEND_OPENAI -> "OpenAI (Backend Proxy)"
+        }
+
+        InEditorAiAssistantSheet(
+            assistState = state.aiAssist,
+            hasSelectionRange = !sel.collapsed,
+            focusedTextPreview = previewText,
+            providerLabel = providerLabel,
+            onDismiss = {
+                viewModel.dismissAiAssistantPreview()
+                showAiAssistantSheet = false
             },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.replaceInHtml(findText, replaceText, replaceAll = true)
-                    showFindReplaceDialog = false
-                }) { Text("Replace All") }
+            onRunAction = viewModel::runAiAssistantAction,
+            onGrantConsent = viewModel::grantAiConsentAndRetry,
+            onCancelGeneration = viewModel::cancelAiAssistant,
+            onReplaceSelection = {
+                viewModel.applyAiAssistantReplaceSelection()
+                showAiAssistantSheet = false
             },
-            dismissButton = {
-                TextButton(onClick = { showFindReplaceDialog = false }) { Text("Cancel") }
+            onInsertBelow = {
+                viewModel.applyAiAssistantInsertBelow()
+                showAiAssistantSheet = false
+            },
+            onCopyResult = { result ->
+                clipboardManager.setText(AnnotatedString(result))
+                showAiAssistantSheet = false
+            },
+            onOpenFullAiWriter = {
+                onOpenAiWriter(state.article.id)
             }
         )
     }
@@ -674,25 +770,39 @@ private fun RichTextEditorPane(
     hasPendingSeoMeta: Boolean,
     onOpenSettings: () -> Unit,
     onFocusBlock: (String) -> Unit,
+    onSelectionChange: (String, TextRange) -> Unit,
     onConsumedAutoFocus: () -> Unit,
-    onBlockTextChange: (String, String) -> Unit,
+    onBlockTextChange: (String, String, TextRange) -> Unit,
     onRemoveBlock: (String) -> Unit,
     onChangeBlockType: (BlockType) -> Unit,
     onToggleStyle: (bold: Boolean, italic: Boolean, underline: Boolean, strikethrough: Boolean) -> Unit,
+    onCycleAlignment: () -> Unit,
+    onIndentList: () -> Unit,
+    onOutdentList: () -> Unit,
+    onClearFormatting: () -> Unit,
     onOpenLinkDialog: () -> Unit,
     onOpenImageDialog: () -> Unit,
+    onEditImageBlock: (RichBlock) -> Unit,
     onInsertTable: () -> Unit,
+    onUpdateTableCell: (String, Int, Int, String) -> Unit,
+    onAddTableRow: (String) -> Unit,
+    onRemoveTableRow: (String) -> Unit,
+    onAddTableColumn: (String) -> Unit,
     onInsertDivider: () -> Unit,
     onInsertParagraph: () -> Unit,
+    onOpenFindReplace: () -> Unit,
+    onOpenAiAssistant: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val focusedBlock = state.richBlocks.firstOrNull { it.id == state.focusedBlockId }
+    val activeStyle = state.activeToolbarStyle
+    val isListFocused = focusedBlock?.type == BlockType.UNORDERED_LIST_ITEM ||
+        focusedBlock?.type == BlockType.ORDERED_LIST_ITEM
     var showTextStyleMenu by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Sleek Blogger-style Formatting Ribbon + Pinned Settings Gear
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
         ) {
@@ -713,13 +823,22 @@ private fun RichTextEditorPane(
                         icon = Icons.AutoMirrored.Rounded.Undo,
                         contentDescription = "Undo",
                         enabled = state.canUndo,
-                        onClick = onUndo
+                        onClick = onUndo,
+                        testTag = "toolbar_undo"
                     )
                     ToolbarIconButton(
                         icon = Icons.AutoMirrored.Rounded.Redo,
                         contentDescription = "Redo",
                         enabled = state.canRedo,
-                        onClick = onRedo
+                        onClick = onRedo,
+                        testTag = "toolbar_redo"
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.AutoAwesome,
+                        contentDescription = "AI Writing Assistant",
+                        selected = false,
+                        onClick = onOpenAiAssistant,
+                        testTag = "editor_ai_assistant_button"
                     )
 
                     VerticalDivider(
@@ -729,13 +848,13 @@ private fun RichTextEditorPane(
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                     )
 
-                    // Paragraph / Heading selector dropdown
                     Box {
                         Surface(
                             onClick = { showTextStyleMenu = true },
                             shape = RoundedCornerShape(9.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("toolbar_block_type")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -762,9 +881,9 @@ private fun RichTextEditorPane(
                         ) {
                             listOf(
                                 Triple(BlockType.PARAGRAPH, "Normal", MaterialTheme.typography.bodyMedium),
-                                Triple(BlockType.H1, "Major heading", MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)),
-                                Triple(BlockType.H2, "Heading", MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)),
-                                Triple(BlockType.H3, "Subheading", MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)),
+                                Triple(BlockType.H1, "Heading 1", MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)),
+                                Triple(BlockType.H2, "Heading 2", MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)),
+                                Triple(BlockType.H3, "Heading 3", MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)),
                                 Triple(BlockType.BLOCKQUOTE, "Blockquote", MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic))
                             ).forEach { (type, title, previewStyle) ->
                                 DropdownMenuItem(
@@ -786,26 +905,36 @@ private fun RichTextEditorPane(
                     ToolbarIconButton(
                         icon = Icons.Rounded.FormatBold,
                         contentDescription = "Bold",
-                        selected = focusedBlock?.style?.bold == true,
-                        onClick = { onToggleStyle(true, false, false, false) }
+                        selected = activeStyle.bold,
+                        onClick = { onToggleStyle(true, false, false, false) },
+                        testTag = "toolbar_bold"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.FormatItalic,
                         contentDescription = "Italic",
-                        selected = focusedBlock?.style?.italic == true,
-                        onClick = { onToggleStyle(false, true, false, false) }
+                        selected = activeStyle.italic,
+                        onClick = { onToggleStyle(false, true, false, false) },
+                        testTag = "toolbar_italic"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.FormatUnderlined,
                         contentDescription = "Underline",
-                        selected = focusedBlock?.style?.underline == true,
-                        onClick = { onToggleStyle(false, false, true, false) }
+                        selected = activeStyle.underline,
+                        onClick = { onToggleStyle(false, false, true, false) },
+                        testTag = "toolbar_underline"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.FormatStrikethrough,
                         contentDescription = "Strikethrough",
-                        selected = focusedBlock?.style?.strikethrough == true,
-                        onClick = { onToggleStyle(false, false, false, true) }
+                        selected = activeStyle.strikethrough,
+                        onClick = { onToggleStyle(false, false, false, true) },
+                        testTag = "toolbar_strikethrough"
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FormatClear,
+                        contentDescription = "Clear formatting",
+                        onClick = onClearFormatting,
+                        testTag = "toolbar_clear_format"
                     )
 
                     VerticalDivider(
@@ -815,23 +944,55 @@ private fun RichTextEditorPane(
                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                     )
 
+                    val alignIcon = when (focusedBlock?.alignment) {
+                        TextAlignment.CENTER -> Icons.Rounded.FormatAlignCenter
+                        TextAlignment.END -> Icons.AutoMirrored.Rounded.FormatAlignRight
+                        TextAlignment.JUSTIFY -> Icons.Rounded.FormatAlignJustify
+                        else -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+                    }
+                    ToolbarIconButton(
+                        icon = alignIcon,
+                        contentDescription = "Text Alignment (${focusedBlock?.alignment?.name ?: "START"})",
+                        selected = focusedBlock?.alignment != null && focusedBlock.alignment != TextAlignment.START,
+                        onClick = onCycleAlignment,
+                        testTag = "toolbar_alignment"
+                    )
                     ToolbarIconButton(
                         icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
                         contentDescription = "Bulleted list",
                         selected = focusedBlock?.type == BlockType.UNORDERED_LIST_ITEM,
-                        onClick = { onChangeBlockType(BlockType.UNORDERED_LIST_ITEM) }
+                        onClick = { onChangeBlockType(BlockType.UNORDERED_LIST_ITEM) },
+                        testTag = "toolbar_bullet_list"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.FormatListNumbered,
                         contentDescription = "Numbered list",
                         selected = focusedBlock?.type == BlockType.ORDERED_LIST_ITEM,
-                        onClick = { onChangeBlockType(BlockType.ORDERED_LIST_ITEM) }
+                        onClick = { onChangeBlockType(BlockType.ORDERED_LIST_ITEM) },
+                        testTag = "toolbar_numbered_list"
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.AutoMirrored.Rounded.FormatIndentIncrease,
+                        contentDescription = "Indent list item",
+                        enabled = isListFocused && (focusedBlock?.listNestLevel ?: 0) < 2,
+                        onClick = onIndentList
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.AutoMirrored.Rounded.FormatIndentDecrease,
+                        contentDescription = "Outdent list item",
+                        enabled = isListFocused && (focusedBlock?.listNestLevel ?: 0) > 0,
+                        onClick = onOutdentList
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.FormatQuote,
-                        contentDescription = "Quote",
+                        contentDescription = "Blockquote",
                         selected = focusedBlock?.type == BlockType.BLOCKQUOTE,
-                        onClick = { onChangeBlockType(BlockType.BLOCKQUOTE) }
+                        onClick = {
+                            onChangeBlockType(
+                                if (focusedBlock?.type == BlockType.BLOCKQUOTE) BlockType.PARAGRAPH else BlockType.BLOCKQUOTE
+                            )
+                        },
+                        testTag = "toolbar_blockquote"
                     )
 
                     VerticalDivider(
@@ -844,23 +1005,33 @@ private fun RichTextEditorPane(
                     ToolbarIconButton(
                         icon = Icons.Rounded.Link,
                         contentDescription = "Insert link",
-                        selected = !focusedBlock?.style?.linkUrl.isNullOrBlank(),
-                        onClick = onOpenLinkDialog
+                        selected = !activeStyle.linkUrl.isNullOrBlank(),
+                        onClick = onOpenLinkDialog,
+                        testTag = "toolbar_link"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.Image,
                         contentDescription = "Insert image",
-                        onClick = onOpenImageDialog
+                        onClick = onOpenImageDialog,
+                        testTag = "toolbar_image"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.TableChart,
                         contentDescription = "Insert table",
-                        onClick = onInsertTable
+                        onClick = onInsertTable,
+                        testTag = "toolbar_table"
                     )
                     ToolbarIconButton(
                         icon = Icons.Rounded.HorizontalRule,
-                        contentDescription = "Insert horizontal line",
-                        onClick = onInsertDivider
+                        contentDescription = "Horizontal divider",
+                        onClick = onInsertDivider,
+                        testTag = "toolbar_divider"
+                    )
+                    ToolbarIconButton(
+                        icon = Icons.Rounded.FindReplace,
+                        contentDescription = "Find & Replace",
+                        onClick = onOpenFindReplace,
+                        testTag = "toolbar_find_replace"
                     )
                 }
 
@@ -871,7 +1042,6 @@ private fun RichTextEditorPane(
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                 )
 
-                // Pinned Post Settings Gear with subtle attention dot if SEO meta incomplete
                 Box(modifier = Modifier.testTag("editor_meta_button")) {
                     IconButton(
                         onClick = onOpenSettings,
@@ -899,7 +1069,6 @@ private fun RichTextEditorPane(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
-        // Seamless Editorial Writing Sheet
         Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
             modifier = Modifier
@@ -917,29 +1086,40 @@ private fun RichTextEditorPane(
                     val orderedNumber = if (block.type == BlockType.ORDERED_LIST_ITEM) {
                         var count = 1
                         var cursor = index - 1
-                        while (cursor >= 0 && state.richBlocks[cursor].type == BlockType.ORDERED_LIST_ITEM) {
-                            count++
+                        while (cursor >= 0 &&
+                            state.richBlocks[cursor].type == BlockType.ORDERED_LIST_ITEM &&
+                            state.richBlocks[cursor].listNestLevel >= block.listNestLevel
+                        ) {
+                            if (state.richBlocks[cursor].listNestLevel == block.listNestLevel) count++
                             cursor--
                         }
                         count
                     } else 1
 
+                    val blockSelection = state.blockSelections[block.id] ?: TextRange(block.text.length)
+
                     BloggerCanvasBlockRow(
                         block = block,
+                        selection = blockSelection,
                         isFirstBlock = index == 0,
                         orderedNumber = orderedNumber,
                         isFocused = block.id == state.focusedBlockId,
                         shouldAutoFocus = block.id == state.pendingFocusBlockId,
                         canRemove = state.richBlocks.size > 1,
                         onFocus = { onFocusBlock(block.id) },
+                        onSelectionChange = { onSelectionChange(block.id, it) },
                         onConsumedAutoFocus = onConsumedAutoFocus,
-                        onTextChange = { onBlockTextChange(block.id, it) },
+                        onTextChange = { text, sel -> onBlockTextChange(block.id, text, sel) },
+                        onEditImage = { onEditImageBlock(block) },
+                        onUpdateTableCell = { r, c, v -> onUpdateTableCell(block.id, r, c, v) },
+                        onAddTableRow = { onAddTableRow(block.id) },
+                        onRemoveTableRow = { onRemoveTableRow(block.id) },
+                        onAddTableColumn = { onAddTableColumn(block.id) },
                         onRemove = { onRemoveBlock(block.id) }
                     )
                 }
 
                 item {
-                    // Tapping open canvas area continues writing seamlessly
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -990,6 +1170,7 @@ private fun ToolbarIconButton(
     contentDescription: String,
     selected: Boolean = false,
     enabled: Boolean = true,
+    testTag: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1004,7 +1185,9 @@ private fun ToolbarIconButton(
         border = if (selected) {
             BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
         } else null,
-        modifier = Modifier.size(36.dp)
+        modifier = Modifier
+            .size(36.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1024,14 +1207,21 @@ private fun ToolbarIconButton(
 @Composable
 private fun BloggerCanvasBlockRow(
     block: RichBlock,
+    selection: TextRange,
     isFirstBlock: Boolean,
     orderedNumber: Int,
     isFocused: Boolean,
     shouldAutoFocus: Boolean,
     canRemove: Boolean,
     onFocus: () -> Unit,
+    onSelectionChange: (TextRange) -> Unit,
     onConsumedAutoFocus: () -> Unit,
-    onTextChange: (String) -> Unit,
+    onTextChange: (String, TextRange) -> Unit,
+    onEditImage: () -> Unit,
+    onUpdateTableCell: (row: Int, col: Int, value: String) -> Unit,
+    onAddTableRow: () -> Unit,
+    onRemoveTableRow: () -> Unit,
+    onAddTableColumn: () -> Unit,
     onRemove: () -> Unit
 ) {
     val semantic = SeoTheme.semantic
@@ -1050,22 +1240,22 @@ private fun BloggerCanvasBlockRow(
         else -> 2.dp
     }
 
-    val textStyle = when (block.type) {
-        BlockType.H1 -> MaterialTheme.typography.headlineMedium.copy(lineHeight = 34.sp)
-        BlockType.H2 -> MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp)
-        BlockType.H3 -> MaterialTheme.typography.titleLarge.copy(lineHeight = 28.sp)
+    val align = when (block.alignment) {
+        TextAlignment.START -> TextAlign.Start
+        TextAlignment.CENTER -> TextAlign.Center
+        TextAlignment.END -> TextAlign.End
+        TextAlignment.JUSTIFY -> TextAlign.Justify
+    }
+
+    val baseTextStyle = when (block.type) {
+        BlockType.H1 -> MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, lineHeight = 34.sp)
+        BlockType.H2 -> MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, lineHeight = 30.sp)
+        BlockType.H3 -> MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, lineHeight = 28.sp)
         BlockType.BLOCKQUOTE -> MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic, lineHeight = 26.sp)
         else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
     }.copy(
-        fontWeight = if (block.style.bold || block.type in listOf(BlockType.H1, BlockType.H2, BlockType.H3)) FontWeight.Bold else FontWeight.Normal,
-        fontStyle = if (block.style.italic || block.type == BlockType.BLOCKQUOTE) FontStyle.Italic else FontStyle.Normal,
-        textDecoration = when {
-            block.style.underline && block.style.strikethrough -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
-            block.style.underline -> TextDecoration.Underline
-            block.style.strikethrough -> TextDecoration.LineThrough
-            else -> TextDecoration.None
-        },
-        color = MaterialTheme.colorScheme.onBackground
+        color = MaterialTheme.colorScheme.onBackground,
+        textAlign = align
     )
 
     Row(
@@ -1074,7 +1264,6 @@ private fun BloggerCanvasBlockRow(
             .padding(top = topBreathing, bottom = 2.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // Subtle editorial cursor-margin indicator without boxing the writing flow
         Box(
             modifier = Modifier
                 .padding(end = 8.dp, top = 6.dp)
@@ -1094,35 +1283,48 @@ private fun BloggerCanvasBlockRow(
                 )
             }
             BlockType.IMAGE -> {
-                Box(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .clickable { onEditImage() }
+                        .padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    AsyncImage(
-                        model = block.imageUrl,
-                        contentDescription = block.imageAlt,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (block.imageAlt.isNotBlank()) semantic.passContainer else semantic.warningContainer,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        AsyncImage(
+                            model = block.imageUrl,
+                            contentDescription = block.imageAlt,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(180.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (block.imageAlt.isNotBlank()) semantic.passContainer else semantic.warningContainer,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = if (block.imageAlt.isNotBlank()) "ALT: ${block.imageAlt}" else "Missing ALT text (Tap to edit)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (block.imageAlt.isNotBlank()) semantic.pass else semantic.warning,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (block.imageCaption.isNotBlank()) {
                         Text(
-                            text = if (block.imageAlt.isNotBlank()) "ALT: ${block.imageAlt}" else "Missing ALT text",
+                            text = "Caption: ${block.imageCaption}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (block.imageAlt.isNotBlank()) semantic.pass else semantic.warning,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp)
                         )
                     }
                 }
@@ -1132,17 +1334,57 @@ private fun BloggerCanvasBlockRow(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
                         .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        "Table (${block.tableRows.size} rows)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    block.tableRows.forEach { row ->
-                        Text(row.joinToString("  |  "), style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Table (${block.tableRows.size}×${block.tableRows.firstOrNull()?.size ?: 0})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = onAddTableRow, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                                Text("+Row", style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (block.tableRows.size > 1) {
+                                TextButton(onClick = onRemoveTableRow, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                                    Text("-Row", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            TextButton(onClick = onAddTableColumn, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                                Text("+Col", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    block.tableRows.forEachIndexed { rIdx, row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            row.forEachIndexed { cIdx, cell ->
+                                BasicTextField(
+                                    value = cell,
+                                    onValueChange = { onUpdateTableCell(rIdx, cIdx, it) },
+                                    textStyle = (if (rIdx == 0) MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                    else MaterialTheme.typography.bodySmall).copy(color = MaterialTheme.colorScheme.onSurface),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1154,8 +1396,17 @@ private fun BloggerCanvasBlockRow(
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
                         .padding(10.dp)
                 ) {
-                    Text("Custom HTML Block", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(block.rawHtml.take(180), style = MaterialTheme.typography.bodySmall, fontFamily = MonoFontFamily)
+                    Text(
+                        "Preserved Custom HTML Block",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        block.rawHtml.take(220),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = MonoFontFamily
+                    )
                 }
             }
             else -> {
@@ -1169,36 +1420,66 @@ private fun BloggerCanvasBlockRow(
                     )
                 } else if (block.type == BlockType.UNORDERED_LIST_ITEM || block.type == BlockType.ORDERED_LIST_ITEM) {
                     Text(
-                        text = if (block.type == BlockType.UNORDERED_LIST_ITEM) "•" else "$orderedNumber.",
+                        text = if (block.type == BlockType.UNORDERED_LIST_ITEM) {
+                            if (block.listNestLevel == 0) "•" else "◦"
+                        } else "$orderedNumber.",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 2.dp, end = 10.dp)
+                        modifier = Modifier.padding(
+                            start = (2 + block.listNestLevel * 18).dp,
+                            end = 10.dp
+                        )
                     )
                 }
+
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val styledAnnotated = remember(block.text, block.inlineSpans, block.style, primaryColor) {
+                    buildStyledAnnotatedString(block, primaryColor)
+                }
+                var localComposition by remember(block.id) { mutableStateOf<TextRange?>(null) }
+
+                val tfv = TextFieldValue(
+                    annotatedString = styledAnnotated,
+                    selection = TextRange(
+                        selection.start.coerceIn(0, styledAnnotated.text.length),
+                        selection.end.coerceIn(0, styledAnnotated.text.length)
+                    ),
+                    composition = localComposition?.takeIf {
+                        it.start >= 0 && it.end <= styledAnnotated.text.length
+                    }
+                )
 
                 Box(modifier = Modifier.weight(1f)) {
                     if (block.text.isEmpty()) {
                         val placeholder = when {
-                            block.type == BlockType.H1 -> "Major heading..."
-                            block.type == BlockType.H2 -> "Heading..."
-                            block.type == BlockType.H3 -> "Subheading..."
-                            block.type == BlockType.BLOCKQUOTE -> "Quote text..."
+                            block.type == BlockType.H1 -> "Heading 1..."
+                            block.type == BlockType.H2 -> "Heading 2..."
+                            block.type == BlockType.H3 -> "Heading 3..."
+                            block.type == BlockType.BLOCKQUOTE -> "Blockquote..."
                             block.type == BlockType.UNORDERED_LIST_ITEM || block.type == BlockType.ORDERED_LIST_ITEM -> "List item..."
-                            isFirstBlock -> "Start writing your post..."
+                            isFirstBlock -> "Start writing your post (English or বাংলা)..."
                             else -> ""
                         }
                         if (placeholder.isNotEmpty()) {
                             Text(
                                 text = placeholder,
-                                style = textStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
+                                style = baseTextStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
                     BasicTextField(
-                        value = block.text,
-                        onValueChange = onTextChange,
-                        textStyle = textStyle,
+                        value = tfv,
+                        onValueChange = { next ->
+                            localComposition = next.composition
+                            if (next.text == block.text) {
+                                onSelectionChange(next.selection)
+                            } else {
+                                onTextChange(next.text, next.selection)
+                            }
+                        },
+                        textStyle = baseTextStyle,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1385,57 +1666,4 @@ private fun HtmlSourceEditorPane(
             )
         }
     }
-}
-
-@Composable
-private fun InsertImageDialog(
-    onDismiss: () -> Unit,
-    onInsert: (url: String, alt: String) -> Unit
-) {
-    var imageUrl by remember { mutableStateOf("") }
-    var imageAlt by remember { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) imageUrl = uri.toString()
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Insert Image") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = imageUrl,
-                        onValueChange = { imageUrl = it },
-                        label = { Text("Image URL or URI") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) {
-                        Icon(Icons.Rounded.Image, contentDescription = "Pick from gallery")
-                    }
-                }
-                OutlinedTextField(
-                    value = imageAlt,
-                    onValueChange = { imageAlt = it },
-                    label = { Text("ALT Text (Required for Image SEO)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { if (imageUrl.isNotBlank()) onInsert(imageUrl.trim(), imageAlt.trim()) },
-                enabled = imageUrl.isNotBlank()
-            ) { Text("Insert") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }

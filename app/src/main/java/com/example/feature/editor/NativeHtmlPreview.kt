@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +55,7 @@ import coil.compose.AsyncImage
 import com.example.domain.editor.BlockType
 import com.example.domain.editor.RichBlock
 import com.example.domain.editor.RichTextHtmlConverter
+import com.example.domain.editor.TextAlignment
 import com.example.ui.theme.MonoFontFamily
 
 private enum class PreviewViewport {
@@ -105,7 +106,6 @@ fun NativeHtmlPreview(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Emulator Toolbar: Device Frame + Paper Theme Switcher
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -153,7 +153,6 @@ fun NativeHtmlPreview(
             }
         }
 
-        // Device Emulator Frame
         val frameShape = if (viewport == PreviewViewport.MOBILE) {
             RoundedCornerShape(28.dp)
         } else {
@@ -185,7 +184,6 @@ fun NativeHtmlPreview(
                     .clip(if (viewport == PreviewViewport.MOBILE) RoundedCornerShape(22.dp) else frameShape)
                     .background(pageSurface)
             ) {
-                // Simulated Mobile Status / Browser URL Chrome
                 if (viewport == PreviewViewport.MOBILE) {
                     Box(
                         modifier = Modifier
@@ -242,7 +240,6 @@ fun NativeHtmlPreview(
 
                 HorizontalDivider(color = pageOutline)
 
-                // Blog Post Body inside Emulator
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -347,8 +344,11 @@ fun NativeHtmlPreview(
                             val orderedNumber = if (block.type == BlockType.ORDERED_LIST_ITEM) {
                                 var count = 1
                                 var cursor = index - 1
-                                while (cursor >= 0 && blocks[cursor].type == BlockType.ORDERED_LIST_ITEM) {
-                                    count++
+                                while (cursor >= 0 &&
+                                    blocks[cursor].type == BlockType.ORDERED_LIST_ITEM &&
+                                    blocks[cursor].listNestLevel >= block.listNestLevel
+                                ) {
+                                    if (blocks[cursor].listNestLevel == block.listNestLevel) count++
                                     cursor--
                                 }
                                 count
@@ -421,29 +421,37 @@ private fun PreviewBlockItem(
     outlineColor: Color,
     accentColor: Color
 ) {
+    val align = when (block.alignment) {
+        TextAlignment.START -> TextAlign.Start
+        TextAlignment.CENTER -> TextAlign.Center
+        TextAlignment.END -> TextAlign.End
+        TextAlignment.JUSTIFY -> TextAlign.Justify
+    }
+
     when (block.type) {
         BlockType.H1 -> Text(
-            text = styledText(block, accentColor),
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            text = buildStyledAnnotatedString(block, accentColor),
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold, textAlign = align),
             color = textColor,
-            modifier = Modifier.padding(top = 6.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
         )
         BlockType.H2 -> Text(
-            text = styledText(block, accentColor),
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            text = buildStyledAnnotatedString(block, accentColor),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, textAlign = align),
             color = textColor,
-            modifier = Modifier.padding(top = 4.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
         )
         BlockType.H3 -> Text(
-            text = styledText(block, accentColor),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            text = buildStyledAnnotatedString(block, accentColor),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, textAlign = align),
             color = textColor,
-            modifier = Modifier.padding(top = 2.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
         )
         BlockType.PARAGRAPH -> Text(
-            text = styledText(block, accentColor),
-            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
-            color = textColor
+            text = buildStyledAnnotatedString(block, accentColor),
+            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp, textAlign = align),
+            color = textColor,
+            modifier = Modifier.fillMaxWidth()
         )
         BlockType.BLOCKQUOTE -> Row(
             modifier = Modifier
@@ -461,24 +469,35 @@ private fun PreviewBlockItem(
                     .background(accentColor, RoundedCornerShape(2.dp))
             )
             Text(
-                text = styledText(block, accentColor),
-                style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic, lineHeight = 25.sp),
-                color = textColor
+                text = buildStyledAnnotatedString(block, accentColor),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontStyle = FontStyle.Italic,
+                    lineHeight = 25.sp,
+                    textAlign = align
+                ),
+                color = textColor,
+                modifier = Modifier.weight(1f)
             )
         }
         BlockType.UNORDERED_LIST_ITEM -> Row(
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier.padding(start = (8 + block.listNestLevel * 18).dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("•", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = accentColor)
             Text(
-                text = styledText(block, accentColor),
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
-                color = textColor
+                text = if (block.listNestLevel == 0) "•" else "◦",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = accentColor
+            )
+            Text(
+                text = buildStyledAnnotatedString(block, accentColor),
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, textAlign = align),
+                color = textColor,
+                modifier = Modifier.weight(1f)
             )
         }
         BlockType.ORDERED_LIST_ITEM -> Row(
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier.padding(start = (8 + block.listNestLevel * 18).dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
@@ -488,9 +507,10 @@ private fun PreviewBlockItem(
                 color = accentColor
             )
             Text(
-                text = styledText(block, accentColor),
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
-                color = textColor
+                text = buildStyledAnnotatedString(block, accentColor),
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, textAlign = align),
+                color = textColor,
+                modifier = Modifier.weight(1f)
             )
         }
         BlockType.DIVIDER -> HorizontalDivider(
@@ -511,9 +531,10 @@ private fun PreviewBlockItem(
                     .background(chromeColor),
                 contentScale = ContentScale.Crop
             )
-            if (block.imageAlt.isNotBlank()) {
+            val displayCap = block.imageCaption.ifBlank { block.imageAlt }
+            if (displayCap.isNotBlank()) {
                 Text(
-                    text = block.imageAlt,
+                    text = displayCap,
                     style = MaterialTheme.typography.labelSmall,
                     color = mutedColor
                 )
@@ -559,27 +580,30 @@ private fun PreviewBlockItem(
     }
 }
 
-private fun styledText(block: RichBlock, linkColor: Color): AnnotatedString {
+fun buildStyledAnnotatedString(block: RichBlock, linkColor: Color): AnnotatedString {
+    val spans = RichTextHtmlConverter.normalizedSpansForBlock(block)
     return buildAnnotatedString {
         append(block.text)
-        val deco = when {
-            block.style.underline && block.style.strikethrough -> TextDecoration.combine(
-                listOf(TextDecoration.Underline, TextDecoration.LineThrough)
+        for (span in spans) {
+            val deco = when {
+                span.underline && span.strikethrough -> TextDecoration.combine(
+                    listOf(TextDecoration.Underline, TextDecoration.LineThrough)
+                )
+                span.underline -> TextDecoration.Underline
+                span.strikethrough -> TextDecoration.LineThrough
+                !span.linkUrl.isNullOrBlank() -> TextDecoration.Underline
+                else -> TextDecoration.None
+            }
+            addStyle(
+                SpanStyle(
+                    fontWeight = if (span.bold) FontWeight.Bold else null,
+                    fontStyle = if (span.italic) FontStyle.Italic else null,
+                    textDecoration = deco,
+                    color = if (!span.linkUrl.isNullOrBlank()) linkColor else Color.Unspecified
+                ),
+                span.start.coerceIn(0, block.text.length),
+                span.end.coerceIn(0, block.text.length)
             )
-            block.style.underline -> TextDecoration.Underline
-            block.style.strikethrough -> TextDecoration.LineThrough
-            !block.style.linkUrl.isNullOrBlank() -> TextDecoration.Underline
-            else -> TextDecoration.None
         }
-        addStyle(
-            SpanStyle(
-                fontWeight = if (block.style.bold) FontWeight.Bold else null,
-                fontStyle = if (block.style.italic) FontStyle.Italic else null,
-                textDecoration = deco,
-                color = if (!block.style.linkUrl.isNullOrBlank()) linkColor else Color.Unspecified
-            ),
-            0,
-            block.text.length
-        )
     }
 }
