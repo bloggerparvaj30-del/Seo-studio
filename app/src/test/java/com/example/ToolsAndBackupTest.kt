@@ -111,11 +111,11 @@ class ToolsAndBackupTest {
         )
 
         val report = kwEngine.analyzeKeywords(article)
-        assertNotNull(report.focusKeyword)
-        assertEquals(3, report.focusKeyword!!.exactCount)
-        assertTrue(report.focusKeyword!!.inSeoTitle)
-        assertTrue(report.focusKeyword!!.inFirstParagraph)
-        assertTrue(report.focusKeyword!!.inHeadingsCount >= 2)
+        val focusReport = requireNotNull(report.focusKeyword)
+        assertEquals(3, focusReport.exactCount)
+        assertTrue(focusReport.inSeoTitle)
+        assertTrue(focusReport.inFirstParagraph)
+        assertTrue(focusReport.inHeadingsCount >= 2)
         assertEquals(2, report.secondaryKeywords.size)
         assertEquals(1, report.secondaryKeywords.first { it.keyword == "সংবাদ" }.exactCount)
     }
