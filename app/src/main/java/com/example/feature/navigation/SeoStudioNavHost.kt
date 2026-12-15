@@ -279,8 +279,15 @@ fun SeoStudioAppShell(
                         AiWriterScreen(
                             onBack = { navController.popBackStack() },
                             onOpenInEditor = { id ->
+                                val hasExistingEditor = runCatching {
+                                    navController.getBackStackEntry<AppRoute.Editor>()
+                                }.isSuccess
                                 navController.navigate(AppRoute.Editor(articleId = id)) {
-                                    popUpTo<AppRoute.AiWriter> { inclusive = true }
+                                    if (hasExistingEditor) {
+                                        popUpTo<AppRoute.Editor> { inclusive = true }
+                                    } else {
+                                        popUpTo<AppRoute.AiWriter> { inclusive = true }
+                                    }
                                 }
                             }
                         )

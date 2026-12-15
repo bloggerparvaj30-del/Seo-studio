@@ -24,7 +24,16 @@ class AiResultValidator @Inject constructor(
             throw AiProviderException.InvalidResponse("AI returned an empty article response.")
         }
 
-        val json = runCatching { JSONObject(cleaned) }.getOrElse { parseErr ->
+        val jsonCandidate = extractJsonObjectBounds(cleaned) ?: cleaned
+        val json = runCatching { JSONObject(jsonCandidate) }.getOrElse { parseErr ->
+            recoverTruncatedStructuredJson(
+                candidate = jsonCandidate,
+                fallbackTopic = fallbackTopic,
+                fallbackKeyword = fallbackKeyword,
+                modelUsed = modelUsed,
+                requestedWordCount = requestedWordCount
+            )?.let { return it }
+
             if (cleaned.contains("<h2") || cleaned.contains("<p>")) {
                 return validateAndSanitizeFields(
                     title = fallbackTopic.ifBlank { "Generated Article" },
@@ -149,5 +158,84 @@ class AiResultValidator @Inject constructor(
         if (firstNewline < 0) return trimmed.removePrefix("```").removeSuffix("```").trim()
         val body = trimmed.substring(firstNewline + 1)
         return body.removeSuffix("```").trim()
+    }
+
+    private fun extractJsonObjectBounds(input: String): String? {
+        val start = input.indexOf('{')
+        val end = input.lastIndexOf('}')
+        if (start < 0) return null
+        return if (end > start) input.substring(start, end + 1) else input.substring(start)
+    }
+
+    private fun recoverTruncatedStructuredJson(
+        candidate: String,
+        fallbackTopic: String,
+        fallbackKeyword: String,
+        modelUsed: String,
+        requestedWordCount: Int?
+    ): AiGeneratedArticle? {
+        val htmlKeyIdx = candidate.indexOf("\"htmlContent\"")
+        if (htmlKeyIdx < 0) return null
+        val colonIdx = candidate.indexOf(':', htmlKeyIdx)
+        val openQuote = if (colonIdx >= 0) candidate.indexOf('"', colonIdx + 1) else -1
+        if (openQuote < 0 || openQuote + 1 >= candidate.length) return null
+
+        val rawHtmlSlice = buildString {
+            var i = openQuote + 1
+            while (i < candidate.length) {
+                val ch = candidate[i]
+                if (ch == '\\' && i + 1 < candidate.length) {
+                    when (val next = candidate[i + 1]) {
+                        'n' -> append('\n')
+                        'r' -> append('\r')
+                        't' -> append('\t')
+                        '"' -> append('"')
+                        '\\' -> append('\\')
+                        '/' -> append('/')
+                        else -> append(next)
+                    }
+                    i += 2
+                    continue
+                }
+                if (ch == '"') break
+                append(ch)
+                i++
+            }
+        }.trim()
+
+        if (rawHtmlSlice.isBlank() || (!rawHtmlSlice.contains("<p") && !rawHtmlSlice.contains("<h2"))) {
+            return null
+        }
+
+        val recoveredTitle = Regex("\"title\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"")
+            .find(candidate)?.groupValues?.getOrNull(1)
+            ?.replace("\\\"", "\"")?.trim()
+            ?.ifBlank { null }
+            ?: fallbackTopic.trim().ifBlank { "Generated Article" }
+        val recoveredSeoTitle = Regex("\"seoTitle\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"")
+            .find(candidate)?.groupValues?.getOrNull(1)
+            ?.replace("\\\"", "\"")?.trim()
+            ?.ifBlank { null }
+            ?: recoveredTitle
+        val recoveredMeta = Regex("\"metaDescription\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"")
+            .find(candidate)?.groupValues?.getOrNull(1)
+            ?.replace("\\\"", "\"")?.trim()
+            .orEmpty()
+        val recoveredSlug = Regex("\"slug\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"")
+            .find(candidate)?.groupValues?.getOrNull(1)
+            ?.trim().orEmpty()
+
+        return runCatching {
+            validateAndSanitizeFields(
+                title = recoveredTitle,
+                seoTitle = recoveredSeoTitle.take(65),
+                metaDescription = recoveredMeta.take(165),
+                slug = SlugUtils.toSlug(recoveredSlug.ifBlank { fallbackKeyword.ifBlank { recoveredTitle } }),
+                secondaryKeywords = emptyList(),
+                htmlContent = rawHtmlSlice,
+                modelUsed = modelUsed,
+                requestedWordCount = requestedWordCount
+            )
+        }.getOrNull()
     }
 }

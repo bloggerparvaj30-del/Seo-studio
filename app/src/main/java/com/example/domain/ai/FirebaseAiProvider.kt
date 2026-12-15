@@ -34,8 +34,11 @@ class FirebaseAiProvider @Inject constructor(
     companion object {
         private const val TAG = "FirebaseAiProvider"
         private const val FALLBACK_MODEL = AiModelCatalog.FIREBASE_FALLBACK_MODEL
-        private const val PRIMARY_TIMEOUT_MS = 28_000L
-        private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val STRUCTURED_PRIMARY_TIMEOUT_MS = 75_000L
+        private const val STRUCTURED_FALLBACK_TIMEOUT_MS = 90_000L
+        private const val TEXT_PRIMARY_TIMEOUT_MS = 35_000L
+        private const val TEXT_FALLBACK_TIMEOUT_MS = 45_000L
+        private const val TEST_CONNECTION_TIMEOUT_MS = 18_000L
 
         private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
         private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -104,7 +107,9 @@ class FirebaseAiProvider @Inject constructor(
             primaryName = selectedPrimary,
             fallback = fallback,
             fallbackName = FALLBACK_MODEL,
-            allowFallback = selectedPrimary != FALLBACK_MODEL
+            allowFallback = selectedPrimary != FALLBACK_MODEL,
+            primaryTimeoutMs = STRUCTURED_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = STRUCTURED_FALLBACK_TIMEOUT_MS
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -161,7 +166,9 @@ class FirebaseAiProvider @Inject constructor(
             primaryName = selectedPrimary,
             fallback = fallback,
             fallbackName = FALLBACK_MODEL,
-            allowFallback = selectedPrimary != FALLBACK_MODEL
+            allowFallback = selectedPrimary != FALLBACK_MODEL,
+            primaryTimeoutMs = TEXT_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = TEXT_FALLBACK_TIMEOUT_MS
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -182,6 +189,31 @@ class FirebaseAiProvider @Inject constructor(
         }
     }
 
+    override suspend fun testConnection(config: AiProviderConfig): Result<String> = runCatching {
+        val selectedModel = AiModelCatalog.validateModel(AiProviderMode.FIREBASE_GEMINI, config.modelId)
+        ensureFirebaseInitialized()
+        val probeModel = Firebase.ai.generativeModel(
+            modelName = selectedModel,
+            generationConfig = generationConfig {
+                maxOutputTokens = 32
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = AiModelCatalog.thinkingLevelForFirebaseModel(selectedModel)
+                }
+            }
+        )
+        val response = withTimeout(TEST_CONNECTION_TIMEOUT_MS) {
+            probeModel.generateContent("Reply with OK")
+        }
+        val reply = response.text?.trim().orEmpty()
+        if (reply.isBlank()) {
+            throw AiProviderException.InvalidResponse("Firebase AI Logic responded with an empty payload.")
+        }
+        "Connected • Firebase AI Logic ($selectedModel)"
+    }.recoverCatching { err ->
+        if (err is CancellationException && err !is TimeoutCancellationException) throw err
+        throw mapFirebaseException(if (err is Exception) err else Exception(err))
+    }
+
     private fun ensureFirebaseInitialized() {
         if (FirebaseApp.getApps(context).isEmpty()) {
             throw AiProviderException.AuthenticationError(
@@ -200,7 +232,7 @@ class FirebaseAiProvider @Inject constructor(
             modelName = modelName,
             systemInstruction = content { text(systemInstructionText) },
             generationConfig = generationConfig {
-                maxOutputTokens = if (structured) 8192 else 4096
+                maxOutputTokens = if (structured) 16384 else 4096
                 if (structured) {
                     responseMimeType = "application/json"
                     responseSchema = structuredArticleSchema
@@ -233,10 +265,12 @@ class FirebaseAiProvider @Inject constructor(
         fallback: GenerativeModel,
         fallbackName: String,
         allowFallback: Boolean,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
         block: suspend (GenerativeModel) -> String
     ): Pair<String, String> {
         try {
-            val result = withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            val result = withTimeout(primaryTimeoutMs) { block(primary) }
             return result to primaryName
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
@@ -254,7 +288,7 @@ class FirebaseAiProvider @Inject constructor(
         }
 
         return try {
-            val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+            val fallbackResult = withTimeout(fallbackTimeoutMs) { block(fallback) }
             fallbackResult to fallbackName
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()

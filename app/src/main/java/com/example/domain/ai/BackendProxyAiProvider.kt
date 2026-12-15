@@ -83,4 +83,26 @@ class BackendProxyAiProvider @Inject constructor(
             ?: throw AiProviderException.InvalidResponse("AI backend returned an empty response payload.")
         return result.trim()
     }
+
+    override suspend fun testConnection(config: AiProviderConfig): Result<String> = runCatching {
+        val cleanUrl = AiModelCatalog.validateHttpsBackendEndpoint(config.backendEndpointUrl)
+        val effectiveModel = AiModelCatalog.validateModel(config.mode, config.modelId)
+        val dto = remoteDataSource.executeBackendPrompt(
+            endpointUrl = cleanUrl,
+            providerMode = config.mode,
+            modelId = effectiveModel,
+            task = "health_check",
+            languageCode = "en",
+            systemInstruction = "Reply concisely with OK.",
+            prompt = "Ping",
+            responseFormat = "text_or_html",
+            targetWordCount = null
+        )
+        val reply = dto.text?.trim().orEmpty().ifBlank { dto.htmlContent?.trim().orEmpty() }
+        if (reply.isBlank()) {
+            throw AiProviderException.InvalidResponse("AI backend returned an empty ping response.")
+        }
+        val host = AiModelCatalog.extractHostOrEmpty(cleanUrl)
+        "Connected • ${config.mode.displayName} ($host / $effectiveModel)"
+    }
 }

@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,6 +59,7 @@ import com.example.core.preferences.UserPreferences
 import com.example.core.preferences.UserPreferencesRepository
 import com.example.data.repository.AccountRepository
 import com.example.data.repository.ArticleRepository
+import com.example.domain.ai.AiArticleGenerator
 import com.example.domain.ai.AiDestinationConsent
 import com.example.domain.ai.AiModelCatalog
 import com.example.domain.ai.AiProviderException
@@ -78,30 +83,35 @@ data class SettingsUiState(
     val articleCount: Int = 0,
     val accountCount: Int = 0,
     val aiStatusMessage: String? = null,
-    val aiErrorMessage: String? = null
+    val aiErrorMessage: String? = null,
+    val isTestingAiConnection: Boolean = false
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val preferencesRepository: UserPreferencesRepository,
+    private val aiArticleGenerator: AiArticleGenerator,
     articleRepository: ArticleRepository,
     accountRepository: AccountRepository
 ) : ViewModel() {
 
     private val aiFeedback = MutableStateFlow<Pair<String?, String?>>(null to null)
+    private val isTestingConnection = MutableStateFlow(false)
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.preferences,
         articleRepository.observeAllArticles(),
         accountRepository.observeAllAccounts(),
-        aiFeedback
-    ) { prefs, articles, accounts, feedback ->
+        aiFeedback,
+        isTestingConnection
+    ) { prefs, articles, accounts, feedback, testing ->
         SettingsUiState(
             prefs = prefs,
             articleCount = articles.size,
             accountCount = accounts.size,
             aiStatusMessage = feedback.first,
-            aiErrorMessage = feedback.second
+            aiErrorMessage = feedback.second,
+            isTestingAiConnection = testing
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
@@ -111,6 +121,20 @@ class SettingsViewModel @Inject constructor(
     fun setDefaultPublishStatus(status: PublishTargetStatus) = viewModelScope.launch { preferencesRepository.setDefaultPublishStatus(status) }
     fun setAutoSaveSeconds(sec: Int) = viewModelScope.launch { preferencesRepository.setAutoSaveIntervalSeconds(sec) }
     fun setBackgroundSync(enabled: Boolean) = viewModelScope.launch { preferencesRepository.setBackgroundSyncEnabled(enabled) }
+
+    fun testAiConnection(mode: AiProviderMode, endpointUrl: String, modelId: String) {
+        viewModelScope.launch {
+            isTestingConnection.value = true
+            aiFeedback.value = null to null
+            val res = aiArticleGenerator.testProviderConnection(mode, endpointUrl, modelId)
+            res.onSuccess { msg ->
+                aiFeedback.value = msg to null
+            }.onFailure { err ->
+                aiFeedback.value = null to (err.localizedMessage ?: "AI connection test failed.")
+            }
+            isTestingConnection.value = false
+        }
+    }
 
     fun saveAiConfiguration(mode: AiProviderMode, endpointUrl: String, modelId: String) {
         viewModelScope.launch {
@@ -428,10 +452,54 @@ fun SettingsScreen(
                     )
 
                     state.aiErrorMessage?.let { err ->
-                        Text(text = err, style = MaterialTheme.typography.bodySmall, color = semantic.error)
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.error,
+                            modifier = Modifier.testTag("settings_ai_feedback_text")
+                        )
                     }
                     state.aiStatusMessage?.let { msg ->
-                        Text(text = msg, style = MaterialTheme.typography.bodySmall, color = semantic.pass)
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.pass,
+                            modifier = Modifier.testTag("settings_ai_feedback_text")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val validEndpoint = if (draftAiMode == AiProviderMode.FIREBASE_GEMINI) {
+                                draftAiEndpoint.trim()
+                            } else {
+                                try {
+                                    AiModelCatalog.validateHttpsBackendEndpoint(draftAiEndpoint)
+                                } catch (e: AiProviderException) {
+                                    endpointValidationError = e.message
+                                    return@OutlinedButton
+                                }
+                            }
+                            val validModel = try {
+                                AiModelCatalog.validateModel(draftAiMode, draftAiModel)
+                            } catch (e: AiProviderException) {
+                                modelValidationError = e.message
+                                return@OutlinedButton
+                            }
+                            viewModel.testAiConnection(draftAiMode, validEndpoint, validModel)
+                        },
+                        enabled = !state.isTestingAiConnection,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_test_ai_connection_btn")
+                    ) {
+                        if (state.isTestingAiConnection) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (bn) "সংযোগ পরীক্ষা হচ্ছে..." else "Testing AI Connection...")
+                        } else {
+                            Text(if (bn) "AI সংযোগ পরীক্ষা করুন" else "Test AI Connection")
+                        }
                     }
 
                     Button(

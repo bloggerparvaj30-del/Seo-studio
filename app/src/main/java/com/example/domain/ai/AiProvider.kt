@@ -222,4 +222,6 @@ interface AiProvider {
         config: AiProviderConfig,
         onStreamProgress: (String) -> Unit = {}
     ): String
+
+    suspend fun testConnection(config: AiProviderConfig): Result<String>
 }

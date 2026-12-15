@@ -30,6 +30,7 @@ data class SeoToolsUiState(
     val keywordReport: KeywordAnalysisReport? = null,
     val imageReport: ImageSeoReport? = null,
     val technicalReport: TechnicalSeoReport? = null,
+    val selectedSchemaType: SchemaTemplateType? = null,
     val generatedSchema: String = "",
     val jsonLdValidationInput: String = "",
     val jsonLdValidationResult: String? = null,
@@ -53,6 +54,7 @@ class SeoToolsViewModel @Inject constructor(
 
     private val initialArticleId: String? = savedStateHandle.get<String>("articleId")
     private val selectedArticleIdFlow = MutableStateFlow(initialArticleId)
+    private val selectedSchemaTypeFlow = MutableStateFlow<SchemaTemplateType?>(null)
     private val generatedSchemaFlow = MutableStateFlow("")
     private val jsonLdInputFlow = MutableStateFlow("")
     private val jsonLdValidationFlow = MutableStateFlow<String?>(null)
@@ -65,7 +67,7 @@ class SeoToolsViewModel @Inject constructor(
         articleRepository.observeAllArticles(),
         selectedArticleIdFlow,
         connectivityObserver.observe(),
-        generatedSchemaFlow,
+        combine(selectedSchemaTypeFlow, generatedSchemaFlow) { schemaType, schema -> schemaType to schema },
         combine(
             jsonLdInputFlow,
             jsonLdValidationFlow,
@@ -75,7 +77,7 @@ class SeoToolsViewModel @Inject constructor(
         ) { jIn, jVal, url, loading, resPair ->
             Tuple5(jIn, jVal, url, loading, resPair)
         }
-    ) { articles, chosenId, online, schema, extra ->
+    ) { articles, chosenId, online, schemaPair, extra ->
         val active = articles.firstOrNull { it.id == chosenId } ?: articles.firstOrNull()
         val kwReport = active?.let { keywordToolsEngine.analyzeKeywords(it) }
         val imgReport = active?.let { imageSeoAnalyzer.analyzeArticleImages(it) }
@@ -86,7 +88,8 @@ class SeoToolsViewModel @Inject constructor(
             keywordReport = kwReport,
             imageReport = imgReport,
             technicalReport = techReport,
-            generatedSchema = schema,
+            selectedSchemaType = schemaPair.first,
+            generatedSchema = schemaPair.second,
             jsonLdValidationInput = extra.a,
             jsonLdValidationResult = extra.b,
             isOnline = online,
@@ -106,6 +109,7 @@ class SeoToolsViewModel @Inject constructor(
     }
 
     fun generateSchema(type: SchemaTemplateType) {
+        selectedSchemaTypeFlow.value = type
         val article = uiState.value.selectedArticle ?: return
         val schema = technicalSeoEngine.generateSchemaMarkup(type, article)
         generatedSchemaFlow.value = schema

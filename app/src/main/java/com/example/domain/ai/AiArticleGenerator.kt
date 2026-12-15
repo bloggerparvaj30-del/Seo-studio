@@ -162,6 +162,35 @@ class AiArticleGenerator @Inject constructor(
             scoringConfig
         )
 
+    suspend fun testProviderConnection(
+        mode: AiProviderMode,
+        backendEndpointUrl: String,
+        modelId: String
+    ): Result<String> {
+        val validModel = try {
+            AiModelCatalog.validateModel(mode, modelId)
+        } catch (e: AiProviderException) {
+            return Result.failure(e)
+        }
+        val validEndpoint = if (mode == AiProviderMode.FIREBASE_GEMINI) {
+            backendEndpointUrl.trim()
+        } else {
+            try {
+                AiModelCatalog.validateHttpsBackendEndpoint(backendEndpointUrl)
+            } catch (e: AiProviderException) {
+                return Result.failure(e)
+            }
+        }
+        val config = AiProviderConfig(
+            mode = mode,
+            backendEndpointUrl = validEndpoint,
+            modelId = validModel,
+            consentGranted = true,
+            consentedDestinationKey = AiDestinationConsent.signatureFor(mode, validEndpoint)
+        )
+        return selectProvider(mode).testConnection(config)
+    }
+
     private fun selectProvider(mode: AiProviderMode): AiProvider = when (mode) {
         AiProviderMode.FIREBASE_GEMINI -> firebaseAiProvider
         AiProviderMode.BACKEND_GEMINI, AiProviderMode.BACKEND_OPENAI -> backendProxyAiProvider

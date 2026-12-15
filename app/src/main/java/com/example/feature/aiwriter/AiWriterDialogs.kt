@@ -8,14 +8,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -27,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +100,12 @@ fun AiProviderSettingsSheet(
     currentEndpointUrl: String,
     currentModelId: String,
     consentGranted: Boolean = false,
+    isTestingConnection: Boolean = false,
+    connectionTestMessage: String? = null,
+    connectionTestError: Boolean = false,
+    saveErrorMessage: String? = null,
+    onTestConnection: (AiProviderMode, String, String) -> Unit = { _, _, _ -> },
+    onClearFeedback: () -> Unit = {},
     onRevokeConsent: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (AiProviderMode, String, String) -> Unit
@@ -104,11 +116,16 @@ fun AiProviderSettingsSheet(
     var endpointError by remember { mutableStateOf<String?>(null) }
     var modelError by remember { mutableStateOf<String?>(null) }
     val catalog = AiModelCatalog.modelsFor(mode)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -137,6 +154,7 @@ fun AiProviderSettingsSheet(
                             model = AiModelCatalog.defaultModelFor(option)
                             modelError = null
                             endpointError = null
+                            onClearFeedback()
                         },
                         label = { Text(label) },
                         modifier = Modifier.fillMaxWidth()
@@ -150,6 +168,7 @@ fun AiProviderSettingsSheet(
                     onValueChange = {
                         endpoint = it
                         endpointError = null
+                        onClearFeedback()
                     },
                     label = { Text("HTTPS Backend Proxy Endpoint URL") },
                     placeholder = { Text("https://api.yourdomain.com/v1/ai/generate") },
@@ -177,6 +196,7 @@ fun AiProviderSettingsSheet(
                         onClick = {
                             model = spec.id
                             modelError = null
+                            onClearFeedback()
                         },
                         label = { Text(spec.displayName, style = MaterialTheme.typography.labelSmall) }
                     )
@@ -188,6 +208,7 @@ fun AiProviderSettingsSheet(
                 onValueChange = {
                     model = it
                     modelError = null
+                    onClearFeedback()
                 },
                 label = { Text("Validated Model ID") },
                 singleLine = true,
@@ -197,6 +218,72 @@ fun AiProviderSettingsSheet(
                     .fillMaxWidth()
                     .testTag("ai_model_id_input")
             )
+
+            saveErrorMessage?.let { err ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            connectionTestMessage?.let { msg ->
+                Surface(
+                    color = if (connectionTestError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_provider_test_status")
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (connectionTestError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    val validEndpoint = if (mode == AiProviderMode.FIREBASE_GEMINI) {
+                        endpoint.trim()
+                    } else {
+                        try {
+                            AiModelCatalog.validateHttpsBackendEndpoint(endpoint)
+                        } catch (e: AiProviderException) {
+                            endpointError = e.message
+                            return@OutlinedButton
+                        }
+                    }
+                    val validModel = try {
+                        AiModelCatalog.validateModel(mode, model)
+                    } catch (e: AiProviderException) {
+                        modelError = e.message
+                        return@OutlinedButton
+                    }
+                    onTestConnection(mode, validEndpoint, validModel)
+                },
+                enabled = !isTestingConnection,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_provider_test_btn")
+            ) {
+                if (isTestingConnection) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Testing Connection...")
+                } else {
+                    Text("Test Connection")
+                }
+            }
 
             if (consentGranted) {
                 OutlinedButton(

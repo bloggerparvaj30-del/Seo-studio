@@ -636,4 +636,64 @@ class AiWriterAndProviderTest {
         assertTrue(viewModel.applyAiAssistantReplaceSelection())
         assertTrue(viewModel.uiState.value.richBlocks.first().text.startsWith("Updated draft phrase"))
     }
+
+    @Test
+    fun `result validator recovers truncated Bengali structured JSON cleanly`() {
+        val truncatedJson = """
+            {
+              "title": "বাংলা ব্লগে এসইও করার পূর্ণাঙ্গ গাইড",
+              "seoTitle": "বাংলা ব্লগে এসইও গাইড",
+              "metaDescription": "বাংলা কন্টেন্টে কীওয়ার্ড ও টেকনিক্যাল এসইও ব্যবহারের কার্যকর কৌশল জানুন।",
+              "slug": "bangla-blog-seo-guide",
+              "htmlContent": "<h2>ভূমিকা</h2><p>সঠিক কীওয়ার্ড রিসার্চ ও হেডিং বিন্যাস বাংলা আর্টিকেলের মান অনেক বাড়িয়ে দেয়।
+        """.trimIndent()
+
+        val recovered = resultValidator.parseAndValidateStructuredArticle(
+            rawJsonOrText = truncatedJson,
+            fallbackTopic = "বাংলা এসইও",
+            fallbackKeyword = "বাংলা এসইও",
+            modelUsed = "gemini-4-hydrogen",
+            requestedWordCount = 1500
+        )
+
+        assertEquals("বাংলা ব্লগে এসইও করার পূর্ণাঙ্গ গাইড", recovered.title)
+        assertEquals("bangla-blog-seo-guide", recovered.slug)
+        assertTrue(recovered.htmlContent.contains("<h2>ভূমিকা</h2>"))
+        assertTrue(recovered.plainText.contains("কীওয়ার্ড রিসার্চ"))
+    }
+
+    @Test
+    fun `article generator testProviderConnection verifies proxy health check and maps HTTP failures`() = runTest {
+        val generator = AiArticleGenerator(
+            firebaseAiProvider = firebaseProvider,
+            backendProxyAiProvider = backendProvider,
+            promptBuilder = promptBuilder,
+            resultValidator = resultValidator,
+            seoAnalyzerEngine = seoAnalyzerEngine,
+            preferencesRepository = preferencesRepository,
+            aiHistoryDao = db.aiHistoryDao()
+        )
+
+        mockServer.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"text":"OK","modelUsed":"gpt-4o-mini"}""")
+        )
+        val okRes = generator.testProviderConnection(
+            mode = AiProviderMode.BACKEND_OPENAI,
+            backendEndpointUrl = "https://proxy.example.com/v1/generate",
+            modelId = "gpt-4o-mini"
+        )
+        assertTrue(okRes.isSuccess)
+        assertTrue(okRes.getOrNull().orEmpty().contains("Connected"))
+
+        mockServer.enqueue(
+            MockResponse().setResponseCode(403).setBody("""{"error":"forbidden","message":"App Check required"}""")
+        )
+        val failRes = generator.testProviderConnection(
+            mode = AiProviderMode.BACKEND_GEMINI,
+            backendEndpointUrl = "https://proxy.example.com/v1/generate",
+            modelId = "gemini-4-hydrogen"
+        )
+        assertTrue(failRes.isFailure)
+        assertTrue(failRes.exceptionOrNull() is AiProviderException.AuthenticationError)
+    }
 }

@@ -268,7 +268,12 @@ fun EditorScreen(
 
                     // AI Article Writer Shortcut Pill
                     Surface(
-                        onClick = { onOpenAiWriter(state.article.id) },
+                        onClick = {
+                            scope.launch {
+                                val saved = viewModel.saveNow()
+                                onOpenAiWriter(saved.id)
+                            }
+                        },
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
                         modifier = Modifier
@@ -740,7 +745,11 @@ fun EditorScreen(
                 showAiAssistantSheet = false
             },
             onOpenFullAiWriter = {
-                onOpenAiWriter(state.article.id)
+                showAiAssistantSheet = false
+                scope.launch {
+                    val saved = viewModel.saveNow()
+                    onOpenAiWriter(saved.id)
+                }
             }
         )
     }
@@ -800,8 +809,9 @@ private fun RichTextEditorPane(
 ) {
     val focusedBlock = state.richBlocks.firstOrNull { it.id == state.focusedBlockId }
     val activeStyle = state.activeToolbarStyle
-    val isListFocused = focusedBlock?.type == BlockType.UNORDERED_LIST_ITEM ||
-        focusedBlock?.type == BlockType.ORDERED_LIST_ITEM
+    val focusedListBlock = focusedBlock?.takeIf {
+        it.type == BlockType.UNORDERED_LIST_ITEM || it.type == BlockType.ORDERED_LIST_ITEM
+    }
     var showTextStyleMenu by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -976,13 +986,13 @@ private fun RichTextEditorPane(
                     ToolbarIconButton(
                         icon = Icons.AutoMirrored.Rounded.FormatIndentIncrease,
                         contentDescription = "Indent list item",
-                        enabled = isListFocused && (focusedBlock?.listNestLevel ?: 0) < 2,
+                        enabled = focusedListBlock != null && focusedListBlock.listNestLevel < 2,
                         onClick = onIndentList
                     )
                     ToolbarIconButton(
                         icon = Icons.AutoMirrored.Rounded.FormatIndentDecrease,
                         contentDescription = "Outdent list item",
-                        enabled = isListFocused && (focusedBlock?.listNestLevel ?: 0) > 0,
+                        enabled = focusedListBlock != null && focusedListBlock.listNestLevel > 0,
                         onClick = onOutdentList
                     )
                     ToolbarIconButton(

@@ -447,6 +447,31 @@ fun AiWriterScreen(
                                 }
                             }
                             Text(text = snippet, style = MaterialTheme.typography.bodyMedium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { viewModel.applySnippetToArticle(createNew = true, onSaved = onOpenInEditor) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("ai_writer_snippet_open_editor_btn")
+                                ) {
+                                    Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Open in Editor")
+                                }
+                                if (state.existingTargetArticle != null) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.applySnippetToArticle(createNew = false, onSaved = onOpenInEditor) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("ai_writer_snippet_insert_btn")
+                                    ) {
+                                        Text("Apply to Article")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -673,6 +698,12 @@ fun AiWriterScreen(
             currentEndpointUrl = state.backendEndpointUrl,
             currentModelId = state.modelId,
             consentGranted = state.consentGranted,
+            isTestingConnection = state.isTestingConnection,
+            connectionTestMessage = state.connectionTestMessage,
+            connectionTestError = state.connectionTestError,
+            saveErrorMessage = state.providerSaveError,
+            onTestConnection = viewModel::testProviderConnection,
+            onClearFeedback = viewModel::clearProviderSheetFeedback,
             onRevokeConsent = viewModel::revokeAiConsent,
             onDismiss = viewModel::dismissProviderSettings,
             onSave = viewModel::saveProviderSettings

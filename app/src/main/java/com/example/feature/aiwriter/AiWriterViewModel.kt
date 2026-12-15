@@ -109,8 +109,63 @@ class AiWriterViewModel @Inject constructor(
     fun updateAdditionalInstructions(value: String) = _uiState.update { it.copy(additionalInstructions = value) }
     fun updateSectionExcerpt(value: String) = _uiState.update { it.copy(selectedExcerptForSectionAction = value) }
 
-    fun openProviderSettings() = _uiState.update { it.copy(showProviderSettingsSheet = true) }
-    fun dismissProviderSettings() = _uiState.update { it.copy(showProviderSettingsSheet = false) }
+    fun openProviderSettings() = _uiState.update {
+        it.copy(
+            showProviderSettingsSheet = true,
+            connectionTestMessage = null,
+            connectionTestError = false,
+            providerSaveError = null
+        )
+    }
+
+    fun dismissProviderSettings() = _uiState.update {
+        it.copy(
+            showProviderSettingsSheet = false,
+            connectionTestMessage = null,
+            connectionTestError = false,
+            providerSaveError = null
+        )
+    }
+
+    fun clearProviderSheetFeedback() = _uiState.update {
+        it.copy(
+            connectionTestMessage = null,
+            connectionTestError = false,
+            providerSaveError = null
+        )
+    }
+
+    fun testProviderConnection(mode: AiProviderMode, endpointUrl: String, modelId: String) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isTestingConnection = true,
+                    connectionTestMessage = null,
+                    connectionTestError = false,
+                    providerSaveError = null
+                )
+            }
+            val result = aiArticleGenerator.testProviderConnection(mode, endpointUrl, modelId)
+            result.onSuccess { msg ->
+                _uiState.update {
+                    it.copy(
+                        isTestingConnection = false,
+                        connectionTestMessage = msg,
+                        connectionTestError = false
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isTestingConnection = false,
+                        connectionTestMessage = err.localizedMessage ?: "AI connection test failed.",
+                        connectionTestError = true
+                    )
+                }
+            }
+        }
+    }
+
     fun openHistorySheet() = _uiState.update { it.copy(showHistorySheet = true) }
     fun dismissHistorySheet() = _uiState.update { it.copy(showHistorySheet = false) }
 
@@ -130,11 +185,14 @@ class AiWriterViewModel @Inject constructor(
                     it.copy(
                         showProviderSettingsSheet = false,
                         errorMessage = null,
+                        providerSaveError = null,
+                        connectionTestMessage = null,
+                        connectionTestError = false,
                         statusMessage = "AI provider configuration saved ($validatedModel)."
                     )
                 }
             } catch (e: AiProviderException) {
-                _uiState.update { it.copy(errorMessage = e.message ?: "Invalid AI provider settings.") }
+                _uiState.update { it.copy(providerSaveError = e.message ?: "Invalid AI provider settings.") }
             }
         }
     }
@@ -228,7 +286,9 @@ class AiWriterViewModel @Inject constructor(
                             targetArticleId = state.targetArticleId,
                             overrideConfig = config,
                             onStreamProgress = { partial ->
-                                _uiState.update { it.copy(streamingBuffer = partial) }
+                                _uiState.update {
+                                    it.copy(streamingBuffer = formatStructuredStreamPreview(partial))
+                                }
                             }
                         )
                         val actualWords = generated.seoReport?.textMetrics?.wordCount
@@ -438,6 +498,66 @@ class AiWriterViewModel @Inject constructor(
         _uiState.update { it.copy(pendingInsertOverwriteConfirmation = false) }
     }
 
+    fun applySnippetToArticle(createNew: Boolean = false, onSaved: (String) -> Unit) {
+        val state = _uiState.value
+        val snippet = state.lastSnippetOutput?.takeIf { it.isNotBlank() } ?: return
+        val action = state.lastSnippetAction
+        val target = if (createNew) null else state.existingTargetArticle
+
+        viewModelScope.launch {
+            val nextArticle = if (target != null) {
+                when (action) {
+                    AiGenerationAction.GENERATE_SEO_TITLE -> target.copy(seoTitle = snippet.take(65))
+                    AiGenerationAction.GENERATE_META_DESCRIPTION -> target.copy(metaDescription = snippet.take(165))
+                    else -> {
+                        val htmlChunk = if (snippet.contains("<")) snippet else "<p>$snippet</p>"
+                        val combined = listOf(target.htmlContent, htmlChunk)
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n")
+                        target.copy(htmlContent = combined)
+                    }
+                }
+            } else {
+                val baseTitle = state.topic.trim().ifBlank { "AI Draft" }
+                when (action) {
+                    AiGenerationAction.GENERATE_SEO_TITLE -> Article(
+                        id = UuidUtils.newId(),
+                        title = baseTitle,
+                        seoTitle = snippet.take(65),
+                        focusKeyword = state.primaryKeyword.ifBlank { baseTitle },
+                        htmlContent = "<p>$baseTitle</p>",
+                        slug = SlugUtils.toSlug(baseTitle)
+                    )
+                    AiGenerationAction.GENERATE_META_DESCRIPTION -> Article(
+                        id = UuidUtils.newId(),
+                        title = baseTitle,
+                        metaDescription = snippet.take(165),
+                        focusKeyword = state.primaryKeyword.ifBlank { baseTitle },
+                        htmlContent = "<p>$baseTitle</p>",
+                        slug = SlugUtils.toSlug(baseTitle)
+                    )
+                    else -> {
+                        val htmlBody = if (snippet.contains("<")) snippet else "<p>$snippet</p>"
+                        Article(
+                            id = UuidUtils.newId(),
+                            title = baseTitle,
+                            focusKeyword = state.primaryKeyword.ifBlank { baseTitle },
+                            htmlContent = htmlBody,
+                            slug = SlugUtils.toSlug(baseTitle)
+                        )
+                    }
+                }
+            }
+            val (saved, _) = articleRepository.saveArticleAndAnalyze(
+                article = nextArticle,
+                scoringConfig = scoringConfig,
+                saveRevision = true,
+                revisionNote = "Applied AI ${action?.displayName ?: "output"}"
+            )
+            onSaved(saved.id)
+        }
+    }
+
     fun insertIntoTargetArticle(replaceExisting: Boolean, onSaved: (String) -> Unit) {
         val state = _uiState.value
         val target = state.existingTargetArticle ?: run {
@@ -567,5 +687,30 @@ class AiWriterViewModel @Inject constructor(
             selectedExcerpt = state.selectedExcerptForSectionAction.trim(),
             action = action
         )
+    }
+
+    private fun formatStructuredStreamPreview(raw: String): String {
+        val htmlKeyIdx = raw.indexOf("\"htmlContent\"")
+        if (htmlKeyIdx >= 0) {
+            val colonIdx = raw.indexOf(':', htmlKeyIdx)
+            val startQuote = if (colonIdx >= 0) raw.indexOf('"', colonIdx + 1) else -1
+            if (startQuote >= 0 && startQuote + 1 < raw.length) {
+                val body = raw.substring(startQuote + 1)
+                    .replace("\\n", "\n")
+                    .replace("\\\"", "\"")
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (body.isNotBlank()) {
+                    return body.takeLast(500)
+                }
+            }
+        }
+        val titleMatch = Regex("\"title\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.getOrNull(1)
+        return if (!titleMatch.isNullOrBlank()) {
+            "Drafting: $titleMatch (${raw.length} chars received)..."
+        } else {
+            "Drafting structured article (${raw.length} chars received)..."
+        }
     }
 }

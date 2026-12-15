@@ -38,6 +38,10 @@ data class AiWriterUiState(
     val showConsentDialog: Boolean = false,
     val showProviderSettingsSheet: Boolean = false,
     val showHistorySheet: Boolean = false,
+    val isTestingConnection: Boolean = false,
+    val connectionTestMessage: String? = null,
+    val connectionTestError: Boolean = false,
+    val providerSaveError: String? = null,
 
     // Generation state
     val isGenerating: Boolean = false,
