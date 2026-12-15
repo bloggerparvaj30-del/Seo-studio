@@ -61,40 +61,119 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_KEYSTORE_FILE: ${{ github.workspace }}/my-upload-key.jks
         run: |
           chmod +x ./gradlew
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-            else
-              keytool -genkeypair -noprompt \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-          fi
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
-            fi
-          fi
-          if [ -n "$BLOGGER_OAUTH_CLIENT_ID" ]; then
-            printf 'BLOGGER_OAUTH_CLIENT_ID=%s\n' "$BLOGGER_OAUTH_CLIENT_ID" > .env
-          fi
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
-          fi
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess
+
+          def clean_decode_b64(raw: str):
+              s = raw.strip().strip('"').strip("'")
+              if ";base64," in s[:64]:
+                  s = s.split(";base64,", 1)[1]
+              s = re.sub(r"\s+", "", s)
+              s = s.replace("-", "+").replace("_", "/")
+              if not s:
+                  return None
+              s += "=" * ((-len(s)) % 4)
+              try:
+                  return base64.b64decode(s, validate=True)
+              except Exception:
+                  return None
+
+          # 1. Debug keystore (prefer committed debug.keystore.base64, fallback to secret or fresh keytool)
+          if not os.path.exists("debug.keystore"):
+              wrote_debug = False
+              if os.path.exists("debug.keystore.base64"):
+                  with open("debug.keystore.base64", "r", encoding="utf-8", errors="ignore") as f:
+                      data = clean_decode_b64(f.read())
+                  if data:
+                      with open("debug.keystore", "wb") as out:
+                          out.write(data)
+                      wrote_debug = True
+                  else:
+                      print("::warning::debug.keystore.base64 could not be decoded; falling back.")
+              if not wrote_debug:
+                  dbg_b64 = os.environ.get("DEBUG_KEYSTORE_BASE64", "")
+                  if dbg_b64.strip():
+                      data = clean_decode_b64(dbg_b64)
+                      if data:
+                          with open("debug.keystore", "wb") as out:
+                              out.write(data)
+                          wrote_debug = True
+                      else:
+                          print("::warning::DEBUG_KEYSTORE_BASE64 secret is not valid Base64; generating a debug keystore instead.")
+              if not wrote_debug:
+                  subprocess.run([
+                      "keytool", "-genkeypair", "-noprompt",
+                      "-keystore", "debug.keystore",
+                      "-storepass", "android",
+                      "-alias", "androiddebugkey",
+                      "-keypass", "android",
+                      "-keyalg", "RSA",
+                      "-keysize", "2048",
+                      "-validity", "10000",
+                      "-dname", "CN=Android Debug,O=Android,C=US"
+                  ], check=True)
+
+          # 2. google-services.json (only overwrite/create if missing and secret is valid)
+          if not os.path.exists("app/google-services.json"):
+              gs_raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+              gs_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").strip()
+              if gs_raw:
+                  with open("app/google-services.json", "w", encoding="utf-8") as out:
+                      out.write(gs_raw + "\n")
+              elif gs_b64:
+                  if gs_b64.lstrip().startswith("{"):
+                      try:
+                          json.loads(gs_b64)
+                          with open("app/google-services.json", "w", encoding="utf-8") as out:
+                              out.write(gs_b64 + "\n")
+                      except Exception:
+                          print("::warning::GOOGLE_SERVICES_JSON_BASE64 contains invalid JSON; skipping.")
+                  else:
+                      data = clean_decode_b64(gs_b64)
+                      if data:
+                          with open("app/google-services.json", "wb") as out:
+                              out.write(data)
+                      else:
+                          print("::warning::GOOGLE_SERVICES_JSON_BASE64 is not valid Base64; skipping.")
+
+          # 3. Optional Blogger OAuth Client ID
+          blogger_id = os.environ.get("BLOGGER_OAUTH_CLIENT_ID", "").strip()
+          if blogger_id:
+              with open(".env", "w", encoding="utf-8") as out:
+                  out.write(f"BLOGGER_OAUTH_CLIENT_ID={blogger_id}\n")
+
+          # 4. Release keystore validation (never fail debug APK if release secret is malformed)
+          ks_b64 = os.environ.get("KEYSTORE_BASE64", "")
+          store_pw = os.environ.get("STORE_PASSWORD", "")
+          key_pw = os.environ.get("KEY_PASSWORD", "")
+          ks_path = os.environ["RELEASE_KEYSTORE_FILE"]
+          has_release = False
+          if ks_b64.strip() and store_pw and key_pw:
+              ks_bytes = clean_decode_b64(ks_b64)
+              if not ks_bytes:
+                  print("::warning::KEYSTORE_BASE64 is not valid Base64 (ensure it is the Base64 text of your .jks/.keystore file, not a file path). Skipping Release APK and building Debug APK.")
+              else:
+                  with open(ks_path, "wb") as out:
+                      out.write(ks_bytes)
+                  probe = subprocess.run(
+                      ["keytool", "-list", "-keystore", ks_path, "-storepass", store_pw, "-alias", "upload"],
+                      capture_output=True, text=True
+                  )
+                  if probe.returncode == 0:
+                      has_release = True
+                  else:
+                      print("::warning::KEYSTORE_BASE64 could not be unlocked with STORE_PASSWORD and alias 'upload'. Skipping Release APK and building Debug APK.")
+                      try:
+                          os.remove(ks_path)
+                      except OSError:
+                          pass
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as gh_out:
+              gh_out.write(f"has_release_keystore={'true' if has_release else 'false'}\n")
+          PY
 
       - name: Compile, run unit and Robolectric tests
         run: ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest
@@ -116,11 +195,9 @@ jobs:
         if: steps.prep.outputs.has_release_keystore == 'true'
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"
           ./gradlew :app:assembleRelease :app:bundleRelease
           ANDROID_SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           BUILD_TOOLS_DIR="$(find "$ANDROID_SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
